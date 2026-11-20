@@ -56,6 +56,8 @@ private:
 	};
 
 	void CheckActiveStar();
+	// The name a squad row shows. A dead teammate's row shows the player who took over its body, if any.
+	const char *GetSquadRowName(int playerIndex) const;
 	void DrawPlayerList();
 	void DrawPlayerList_BotCmdr();
 	int DrawPlayerRow(int playerIndex, int yOffset, bool small = false, const Color* highlightColor = nullptr);
@@ -103,6 +105,16 @@ private:
 	vgui::IntRect m_rectRightTeamTotalLogo = {};
 	int m_ilogoSize = 0;
 
+	// Squad list
+	int m_iSquadRowX = 0;
+	int m_iSquadColumnGap = 0;
+	int m_iSquadGroupGap = 0;
+	int m_iSquadRowGap = 0;
+	int m_iSquadHealthHpWide = 0;
+	int m_iSquadHealthPercentWide = 0;
+	int m_iSquadClassWide = 0;
+	int m_iSquadRankWide = 0;
+
 	vgui::ImagePanel *m_ipStars[STAR__TOTAL] = {};
 	int m_iPreviouslyActiveStar = -1;
 	int m_iPreviouslyActiveTeam = -1;
@@ -133,6 +145,8 @@ private:
 	float m_flSelectedPlayerChangeTime = -1;
 
 	CPanelAnimationVar(Color, box_color, "box_color", "200 200 200 40");
+	CPanelAnimationVar(vgui::HFont, m_hSquadFont, "squad_font", "NHudSquadRow");
+	CPanelAnimationVar(vgui::HFont, m_hSquadSmallFont, "squad_small_font", "NHudSquadRowSmall");
 	CPanelAnimationVarAliasType(bool, health_monochrome, "health_monochrome", "1", "bool");
 	CPanelAnimationVarAliasType(bool, top_left_corner, "top_left_corner", "0", "bool");
 	CPanelAnimationVarAliasType(bool, top_right_corner, "top_right_corner", "0", "bool");
