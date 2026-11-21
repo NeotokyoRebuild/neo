@@ -944,6 +944,13 @@
 		"box_color"		"150 150 150 60"
 		"squad_font"		"NHudSquadRow"
 		"squad_small_font"	"NHudSquadRowSmall"
+		"tiny_font"		"NHudMonoTiny"
+		"round_font"		"NHudDashRound"
+		"clock_font"		"NHudDashClock"
+		"alive_font"		"NHudDashAlive"
+		"alive_vs_font"		"NHudDashVs"
+		"score_font"		"NHudDashScore"
+		"status_font"		"NHudDashStatus"
 		"health_monochrome"	"1"
 	}
 	NHudPlayerPing

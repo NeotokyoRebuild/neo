@@ -71,26 +71,26 @@ private:
 private:
 	friend class CNEOHud_SpectatorOverlay;
 
-	vgui::HFont m_hOCRLargeFont = 0UL;
-	vgui::HFont m_hOCRFont = 0UL;
-	vgui::HFont m_hOCRSmallFont = 0UL;
-	vgui::HFont m_hOCRSmallerFont = 0UL;
-	vgui::HFont m_hTinyText = 0UL;
-	int m_iTinyTextHeight = 0;
-
 	int m_iXpos = 0;
 
 	// Center Box
 	int m_iBoxYEnd = 0;
-	int m_iSmallFontHeight = 0;
+	int m_iRoundBaseline = 0;
+	int m_iClockBaseline = 0;
+	int m_iAliveBaseline = 0;
+	int m_iClockColonWide = 0;
+	int m_iClockColonGap = 0;
+	int m_iAliveVsGap = 0;
 
 	// Center Box info
 	wchar_t m_wszRoundUnicode[12] = {};
-	int m_iWszRoundUCSize = 0;
 	wchar_t m_wszTime[6] = {};
 	wchar_t m_wszLeftTeamScore[3] = {};
 	wchar_t m_wszRightTeamScore[3] = {};
 	wchar_t m_wszPlayersAliveUnicode[16] = {};
+	bool m_bPlayersAliveAreCounts = false;
+	wchar_t m_wszLeftPlayersAlive[3] = {};
+	wchar_t m_wszRightPlayersAlive[3] = {};
 	const wchar_t *m_pWszStatusUnicode = nullptr;
 	int m_iStatusUnicodeSize = 0;
 
@@ -106,6 +106,16 @@ private:
 	vgui::IntRect m_rectLeftTeamTotalLogo = {};
 	vgui::IntRect m_rectRightTeamTotalLogo = {};
 	int m_ilogoSize = 0;
+
+	// Player avatars beside the dash
+	int m_iAvatarsYEnd = 0;
+	int m_iAvatarDashGap = 0;
+	int m_iAvatarGap = 0;
+	int m_iAvatarFadePad = 0;
+	int m_iAvatarNameBaseline = 0;
+	int m_iAvatarTop = 0;
+	int m_iAvatarHealthGap = 0;
+	int m_iAvatarHealthTall = 0;
 
 	// Squad list
 	int m_iSquadRowX = 0;
@@ -152,6 +162,13 @@ private:
 	CPanelAnimationVar(Color, box_color, "box_color", "200 200 200 40");
 	CPanelAnimationVar(vgui::HFont, m_hSquadFont, "squad_font", "NHudSquadRow");
 	CPanelAnimationVar(vgui::HFont, m_hSquadSmallFont, "squad_small_font", "NHudSquadRowSmall");
+	CPanelAnimationVar(vgui::HFont, m_hTinyText, "tiny_font", "NHudMonoTiny");
+	CPanelAnimationVar(vgui::HFont, m_hRoundFont, "round_font", "NHudDashRound");
+	CPanelAnimationVar(vgui::HFont, m_hClockFont, "clock_font", "NHudDashClock");
+	CPanelAnimationVar(vgui::HFont, m_hAliveFont, "alive_font", "NHudDashAlive");
+	CPanelAnimationVar(vgui::HFont, m_hAliveVsFont, "alive_vs_font", "NHudDashVs");
+	CPanelAnimationVar(vgui::HFont, m_hScoreFont, "score_font", "NHudDashScore");
+	CPanelAnimationVar(vgui::HFont, m_hStatusFont, "status_font", "NHudDashStatus");
 	CPanelAnimationVarAliasType(bool, health_monochrome, "health_monochrome", "1", "bool");
 	CPanelAnimationVarAliasType(bool, top_left_corner, "top_left_corner", "0", "bool");
 	CPanelAnimationVarAliasType(bool, top_right_corner, "top_right_corner", "0", "bool");
