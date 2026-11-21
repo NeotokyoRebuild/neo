@@ -499,7 +499,7 @@ void CHud::InitFonts()
 	g_hFontTrebuchet24 = pScheme->GetFont("CenterPrintText", true);
 
 #ifdef NEO
-	g_hFontKillfeed = pScheme->GetFont("NHudOCRSmallNoAdditive", true);
+	g_hFontKillfeed = pScheme->GetFont("NHudFeedName", true);
 	g_hFontKillfeedIcons = pScheme->GetFont("NHudKillfeedIcons", true);
 
 	if (g_hFontKillfeed == vgui::INVALID_FONT)

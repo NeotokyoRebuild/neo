@@ -399,6 +399,7 @@
 		"RightJustify"		"1"
 		"BackgroundColour"	"20 20 20 220"
 		"BackgroundColourInvolved"	"150 150 150 60"
+		"WordsFont"			"NHudFeedText"
 	}
 
 	HudVehicle
