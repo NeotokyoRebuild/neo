@@ -4072,7 +4072,7 @@ void CBasePlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
 #ifdef NEO
 	if (!IsAlive() && (GetTeamNumber() == TEAM_JINRAI || GetTeamNumber() == TEAM_NSF) &&
 			NEORules()->GetRoundStatus() == RoundLive &&
-			(gpGlobals->curtime < (GetDeathTime() + 10.0f)))
+			(gpGlobals->curtime < (GetDeathTime() + sv_neo_death_animation_time.GetFloat())))
 	{
 		ucmd->forwardmove = 0;
 		ucmd->sidemove = 0;
