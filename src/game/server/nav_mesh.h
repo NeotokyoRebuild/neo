@@ -36,6 +36,9 @@ extern ConVar nav_edit;
 extern ConVar nav_quicksave;
 extern ConVar nav_show_approach_points;
 extern ConVar nav_show_danger;
+#ifdef NEO
+extern ConVar nav_generate_debug_brushladders;
+#endif
 
 //--------------------------------------------------------------------------------------------------------
 class NavAreaCollector
@@ -168,7 +171,7 @@ enum GetNavAreaFlags_t
 	GETNAVAREA_CHECK_GROUND			= 0x4,
 };
 
-
+#ifndef NEO
 //--------------------------------------------------------------------------------------------------------
 // for nav mesh visibilty computation
 struct NavVisPair_t
@@ -218,6 +221,8 @@ public:
 #if defined(NEO) && defined(LINUX)
 #pragma GCC diagnostic pop
 #endif
+#endif // NEO
+
 
 //--------------------------------------------------------------------------------------------------------------
 //
@@ -342,6 +347,13 @@ public:
 	Place NameToPlace( const char *name ) const;						// given a place name, return a place ID or zero if no place is defined
 	Place PartialNameToPlace( const char *name ) const;					// given the first part of a place name, return a place ID or zero if no place is defined, or the partial match is ambiguous
 	void PrintAllPlaces( void ) const;									// output a list of names to the console
+#ifdef NEO
+	const Vector PlaceToLocation(Place place) const;
+	Place LoadPlace(const char* name);
+	Place NextAvailablePlace(const char* name);
+	void IncrementNumPlaces(Place place, CNavArea* area);
+	void DecrementNumPlaces(Place place, CNavArea* area);
+#endif // NEO
 	int PlaceNameAutocomplete( char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] );	// Given a partial place name, fill in possible place names for ConCommand autocomplete
 
 	bool GetGroundHeight( const Vector &pos, float *height, Vector *normal = NULL ) const;		// get the Z coordinate of the topmost ground level below the given point
@@ -447,7 +459,11 @@ public:
 	void CommandNavLadderFlip( void );									// Flips the direction a ladder faces
 	void CommandNavToggleAttribute( NavAttributeType attribute );		// toggle an attribute on current area
 	void CommandNavMakeSniperSpots( void );								// cuts up the marked area into individual areas suitable for sniper spots
+#ifdef NEO
+	void CommandNavBuildLadder( NavLadderSourceType source = NAV_LADDER_SOURCE_DEFAULT );	// builds a nav ladder on the climbable surface under the cursor
+#else
 	void CommandNavBuildLadder( void );									// builds a nav ladder on the climbable surface under the cursor
+#endif
 	void CommandNavRemoveJumpAreas( void );								// removes jump areas, replacing them with connections
 	void CommandNavSubdivide( const CCommand &args );					// subdivide each nav area in X and Y to create 4 new areas - limit min size
 	void CommandNavSaveSelected( const CCommand &args );				// Save selected set to disk
@@ -477,7 +493,11 @@ public:
 	}
 
 	void CreateLadder( const Vector &mins, const Vector &maxs, float maxHeightAboveTopArea );
+#ifdef NEO
+	void CreateLadder( const Vector &top, const Vector &bottom, float width, const Vector2D &ladderDir, float maxHeightAboveTopArea, NavLadderSourceType source = NAV_LADDER_SOURCE_DEFAULT );
+#else
 	void CreateLadder( const Vector &top, const Vector &bottom, float width, const Vector2D &ladderDir, float maxHeightAboveTopArea );
+#endif
 
 	float SnapToGrid( float x, bool forceGrid = false ) const;					// snap given coordinate to generation grid boundary
 	Vector SnapToGrid( const Vector& in, bool snapX = true, bool snapY = true, bool forceGrid = false ) const;	// snap given vector's X & Y coordinates to generation grid boundary
@@ -1119,6 +1139,9 @@ private:
 	void GridToWorld( int gridX, int gridY, Vector *pos ) const;
 
 	void AddNavArea( CNavArea *area );							// add an area to the grid
+#ifdef NEO
+	void AddNavAreaToGrid( CNavArea *area );					// add an area to grid cells its grown extent now covers
+#endif // NEO
 
 	void DestroyNavigationMesh( bool incremental = false );		// free all resources of the mesh and reset it to empty state
 	void DestroyHidingSpots( void );
@@ -1128,9 +1151,19 @@ private:
 	//----------------------------------------------------------------------------------
 	// Place directory
 	//
+#ifdef NEO
+	struct PlaceNameAndCount
+	{
+		char name[MAX_PLACE_NAME_LENGTH];
+		int count;
+		Vector averageCenter = vec3_origin;
+	};
+	CUtlVector<PlaceNameAndCount>m_placeName;					// master directory of place names (i.e: "places")
+#else
 	char **m_placeName;											// master directory of place names (ie: "places")
 	unsigned int m_placeCount;									// number of "places" defined in placeName[]
 	void LoadPlaceDatabase( void );								// load the place names from a file
+#endif // NEO
 
 	//----------------------------------------------------------------------------------
 	// Edit mode
@@ -1194,6 +1227,13 @@ private:
 	NavLadderVector m_ladders;									// list of ladder navigation representations
 	void BuildLadders( void );
 	void DestroyLadders( void );
+#ifdef NEO
+	// Build navigation ladders from climbable world brushes.
+	[[nodiscard]] bool BuildWorldBrushLadders();
+private:
+	void LadderFromPolyhedron(const CPolyhedron* polyhedron);
+	void RemoveNarrowSideLadders(int firstLadder);
+#endif
 
 	bool SampleStep( void );									// sample the walkable areas of the map
 	void CreateNavAreasFromNodes( void );						// cover all of the sampled nodes with nav areas

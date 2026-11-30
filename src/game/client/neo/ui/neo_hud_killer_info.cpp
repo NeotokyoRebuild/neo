@@ -3,10 +3,11 @@
 
 #include "iclientmode.h"
 
-#include "c_neo_killer_infos.h"
+#include "c_neo_killer_damage_infos.h"
 #include "c_neo_player.h"
 #include "neo_gamerules.h"
 #include "vgui/ILocalize.h"
+#include "ui/neo_theme.h"
 #include "inputsystem/iinputsystem.h"
 #include "IGameUIFuncs.h"
 #include "igamesystem.h"
@@ -17,7 +18,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-DECLARE_NAMED_HUDELEMENT(CNEOHud_KillerInfo, neo_killer_damage_info)
+DECLARE_NAMED_HUDELEMENT(CNEOHud_KillerInfo, neo_killer_info)
 
 NEO_HUD_ELEMENT_DECLARE_FREQ_CVAR(KillerInfo, 0.25)
 
@@ -58,18 +59,11 @@ void CNEOHud_KillerInfo::CommonSetupHUD()
 
 void CNEOHud_KillerInfo::resetHUDState()
 {
-	V_memset(&g_neoKillerInfos, 0, sizeof(CNEOKillerInfos));
+	NeoKillerInfoClear();
 }
 
 void CNEOHud_KillerInfo::UpdateStateForNeoHudElementDraw()
 {
-	const bool bIsPreRoundFreeze = (NEORules()->GetRoundStatus() == NeoRoundStatus::PreRoundFreeze);
-	if (bIsPreRoundFreeze && false == m_preRoundFreezeCleared)
-	{
-		resetHUDState();
-	}
-	m_preRoundFreezeCleared = bIsPreRoundFreeze;
-
 	// If to show or not
 	const C_NEO_Player *pLocalPlayer = C_NEO_Player::GetLocalNEOPlayer();
 	m_bPlayerShownHud = pLocalPlayer
@@ -79,20 +73,21 @@ void CNEOHud_KillerInfo::UpdateStateForNeoHudElementDraw()
 			&& (gpGlobals->curtime < (const_cast<C_NEO_Player *>(pLocalPlayer)->GetDeathTime() + DEATH_ANIMATION_TIME));
 
 	const CSteamID steamID = GetSteamIDForPlayerIndex(g_neoKillerInfos.iEntIndex);
-	if (steamID.IsValid())
-	{
-		m_avatar.SetAvatarSteamID(steamID, k_EAvatarSize184x184);
-	}
-	else
-	{
-		m_avatar.ClearAvatarSteamID();
-	}
+	m_avatar.SetSteamID(
+			(steamID.IsValid() && (CNEOScoreBoard::ShowAvatars()))
+				? steamID : CSteamID{});
+	m_avatar.Fetch(184);
 }
 
 void CNEOHud_KillerInfo::DrawNeoHudElement()
 {
+	if (!ShouldDraw() || !m_bPlayerShownHud)
+	{
+		return;
+	}
+
 	const C_NEO_Player *pLocalPlayer = C_NEO_Player::GetLocalNEOPlayer();
-	if (!ShouldDraw() || !m_bPlayerShownHud || !pLocalPlayer)
+	if (!pLocalPlayer)
 	{
 		return;
 	}
@@ -109,14 +104,12 @@ void CNEOHud_KillerInfo::DrawNeoHudElement()
 
 	const bool bSuicideKill = (iKillerEntIndex == pLocalPlayer->entindex()) ||
 			(iKillerEntIndex == NEO_ENVIRON_KILLED);
-
-	CAvatarImage *pAvatarImg = (CNEOScoreBoard::ShowAvatars() && m_avatar.IsValid())
-			? &m_avatar : nullptr;
+	const bool bValidAvatar = m_avatar.m_iTextureID > 0;
 
 	// NEO NOTE (nullsystem): Similar sizing to how the scoreboard popup card is
 	const int iMargin = wide / 384;
-	const int iAvatarWT = pAvatarImg ? (((tall / 35) * 3) - (iMargin * 2)) : 0;
-	const int iTextOffsetX = pAvatarImg ? (iAvatarWT + (2 * iMargin)) : iMargin;
+	const int iAvatarWT = bValidAvatar ? (((tall / 35) * 3) - (iMargin * 2)) : 0;
+	const int iTextOffsetX = bValidAvatar ? (iAvatarWT + (2 * iMargin)) : iMargin;
 
 	wchar_t wszText[256] = {};
 
@@ -140,7 +133,7 @@ void CNEOHud_KillerInfo::DrawNeoHudElement()
 	vgui::surface()->GetTextSize(m_hFontNormal, L"A", iNormalWide, iNormalTall);
 
 	const int iBoxWide = Max(wide / 4, iTextOffsetX + iTitleWide + iMargin);
-	const int iBoxHeight = (pAvatarImg)
+	const int iBoxHeight = (bValidAvatar)
 			? (2 * iMargin) + iAvatarWT
 			: iMargin + iTitleTall + iNormalTall + iMargin;
 
@@ -152,11 +145,9 @@ void CNEOHud_KillerInfo::DrawNeoHudElement()
 	};
 	DrawNeoHudRoundedBox(rect.x0, rect.y0, rect.x1, rect.y1, COLOR_BLACK_TRANSPARENT);
 
-	if (pAvatarImg)
+	if (bValidAvatar)
 	{
-		pAvatarImg->SetPos(rect.x0 + iMargin, rect.y0 + iMargin);
-		pAvatarImg->SetSize(iAvatarWT, iAvatarWT);
-		pAvatarImg->Paint();
+		m_avatar.Paint(rect.x0 + iMargin, rect.y0 + iMargin, iAvatarWT);
 	}
 
 	vgui::surface()->DrawSetTextFont(m_hFontTitle);

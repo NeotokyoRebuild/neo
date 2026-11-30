@@ -158,6 +158,7 @@ public:
 	virtual int				GetNextObserverSearchStartPoint(bool bReverse); // Where we should start looping the player list in a FindNextObserverTarget call
 	virtual CBaseEntity* FindNextObserverTarget(bool bReverse); // returns next/prev player to follow or nullptr
 	virtual bool			IsValidObserverTarget(CBaseEntity* target); // true, if player is allowed to see this target
+	bool					IsFollowingObserverTarget() const; // true, if FullObserverMove copies this player's movement from a target
 #endif
 
 	bool			AudioStateIsUnderwater( Vector vecMainViewOrigin );
@@ -355,7 +356,11 @@ public:
 	virtual void UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity  );
 	virtual void PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool force );
 	virtual surfacedata_t * GetFootstepSurface( const Vector &origin, const char *surfaceName );
+#ifdef NEO
+	virtual void GetStepSoundVelocities( float *velwalk, float *velrun ) const final;
+#else
 	virtual void GetStepSoundVelocities( float *velwalk, float *velrun );
+#endif
 	virtual void SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalking );
 	virtual const char *GetOverrideStepSound( const char *pszBaseStepSoundName ) { return pszBaseStepSoundName; }
 

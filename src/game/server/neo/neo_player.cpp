@@ -41,6 +41,7 @@
 #include "nav_mesh.h"
 #include "neo_spawn_manager.h"
 #include "recipientfilter.h"
+#include "nav_mesh.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -62,29 +63,23 @@ SendPropEHandle(SENDINFO(m_hCommandingPlayer)),
 SendPropBool(SENDINFO(m_bInThermOpticCamo)),
 SendPropBool(SENDINFO(m_bLastTickInThermOpticCamo)),
 SendPropBool(SENDINFO(m_bInVision)),
-SendPropBool(SENDINFO(m_bHasBeenAirborneForTooLongToSuperJump)),
 SendPropBool(SENDINFO(m_bShowTestMessage)),
 SendPropBool(SENDINFO(m_bInAim)),
 SendPropBool(SENDINFO(m_bIneligibleForLoadoutPick)),
 SendPropBool(SENDINFO(m_bCarryingGhost)),
 
 SendPropTime(SENDINFO(m_flCamoAuxLastTime)),
-SendPropInt(SENDINFO(m_nVisionLastTick), -1, SPROP_UNSIGNED),
+SendPropTime(SENDINFO(m_flVisionLastTime)),
 SendPropTime(SENDINFO(m_flJumpLastTime)),
 
 SendPropTime(SENDINFO(m_flNextPingTime)),
 
 SendPropString(SENDINFO(m_pszTestMessage)),
-
-SendPropArray(SendPropInt(SENDINFO_ARRAY(m_rfAttackersScores)), m_rfAttackersScores),
-SendPropArray(SendPropFloat(SENDINFO_ARRAY(m_rfAttackersAccumlator), -1, SPROP_COORD_MP_LOWPRECISION | SPROP_CHANGES_OFTEN, MIN_COORD_FLOAT, MAX_COORD_FLOAT), m_rfAttackersAccumlator),
-SendPropArray(SendPropInt(SENDINFO_ARRAY(m_rfAttackersHits)), m_rfAttackersHits),
 SendPropArray(SendPropVector(SENDINFO_ARRAY(m_vLastPingByStar), -1, SPROP_COORD), m_vLastPingByStar),
 
 SendPropInt(SENDINFO(m_NeoFlags), 4, SPROP_UNSIGNED),
 SendPropString(SENDINFO(m_szNeoName)),
 SendPropString(SENDINFO(m_szNeoClantag)),
-SendPropString(SENDINFO(m_szNeoCrosshair)),
 SendPropInt(SENDINFO(m_szNameDupePos)),
 SendPropBool(SENDINFO(m_bClientWantNeoName)),
 
@@ -108,26 +103,20 @@ DEFINE_FIELD(m_bInLean, FIELD_INTEGER),
 DEFINE_FIELD(m_bInThermOpticCamo, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bLastTickInThermOpticCamo, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bInVision, FIELD_BOOLEAN),
-DEFINE_FIELD(m_bHasBeenAirborneForTooLongToSuperJump, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bShowTestMessage, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bInAim, FIELD_BOOLEAN),
 
 DEFINE_FIELD(m_flCamoAuxLastTime, FIELD_TIME),
-DEFINE_FIELD(m_nVisionLastTick, FIELD_TICK),
+DEFINE_FIELD(m_flVisionLastTime, FIELD_TIME),
 DEFINE_FIELD(m_flJumpLastTime, FIELD_TIME),
 DEFINE_FIELD(m_flNextPingTime, FIELD_TIME),
 
 DEFINE_FIELD(m_pszTestMessage, FIELD_STRING),
 
-DEFINE_FIELD(m_rfAttackersScores, FIELD_CUSTOM),
-DEFINE_FIELD(m_rfAttackersAccumlator, FIELD_CUSTOM),
-DEFINE_FIELD(m_rfAttackersHits, FIELD_CUSTOM),
-
 DEFINE_FIELD(m_NeoFlags, FIELD_CHARACTER),
 
 DEFINE_FIELD(m_szNeoName, FIELD_STRING),
 DEFINE_FIELD(m_szNeoClantag, FIELD_STRING),
-DEFINE_FIELD(m_szNeoCrosshair, FIELD_STRING),
 DEFINE_FIELD(m_szNameDupePos, FIELD_INTEGER),
 DEFINE_FIELD(m_bClientWantNeoName, FIELD_BOOLEAN),
 
@@ -150,12 +139,13 @@ CNEOGameRulesProxy* neoGameRules;
 extern CBaseEntity *g_pLastSpawn;
 
 extern ConVar sv_neo_bot_cmdr_enable;
-extern ConVar sv_neo_ignore_wep_xp_limit;
 extern ConVar sv_neo_clantag_allow;
+extern ConVar sv_neo_detpack_xp_limit;
 extern ConVar sv_neo_dev_test_clantag;
 extern ConVar sv_stickysprint;
 extern ConVar sv_neo_dev_loadout;
 extern ConVar neo_bot_difficulty;
+extern ConVar sv_neo_ctg_ghost_beacons_when_inactive;
 
 ConVar sv_neo_can_change_classes_anytime("sv_neo_can_change_classes_anytime", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Can players change classes at any moment, even mid-round?",
 	true, 0.0f, true, 1.0f);
@@ -168,73 +158,36 @@ ConVar bot_class("bot_class", "-1", 0, "Force all bots to spawn with the specifi
 static void BotChangeClassFn(const CCommand& args);
 ConCommand bot_changeclass("bot_changeclass", BotChangeClassFn, "Force all bots to switch to the specified class number.");
 
-// Bot Cloak Detection Thresholds
-// Base detection chance ratio (0.0 - 1.0) for bots to notice a cloaked target based on difficulty
+// Bot notice of cloaked and dark players
+// A bot notices a hidden target at a rate per second while the target is in view. Each cue the target gives away adds
+// its own rate: standing tall, light on it, motion, closeness and visible blood. A target that gives away none of
+// them is noticed only at a slow quiet rate. A cloak dampens the cues it hides. The sum is scaled by the bot's skill,
+// how directly it looks, and range. See CNEO_Player::GetCloakNoticeRate for the rate and
+// CNEO_Player::IsHiddenFromSight for how it accrues.
+ConVar sv_neo_bot_cloak_debug_perceive_always_on("sv_neo_bot_cloak_debug_perceive_always_on", "0", FCVAR_CHEAT,
+	"Debug: Force bots to perceive all players as having cloaking on all the time", true, 0, true, 1);
+
+ConVar sv_neo_bot_notice_rate("sv_neo_bot_notice_rate", "1", FCVAR_NONE, "Overall gain on the bot notice hazard for hidden targets", true, 0.0f, true, 100.0f);
+ConVar sv_neo_bot_notice_quiet_rate("sv_neo_bot_notice_quiet_rate", "0.0015", FCVAR_NONE, "Notice hazard per second for a hidden target that gives away no cue", true, 0.0f, true, 100.0f);
+ConVar sv_neo_bot_notice_rate_max("sv_neo_bot_notice_rate_max", "8", FCVAR_NONE, "Maximum notice hazard per second for a hidden target", true, 0.0f, true, 100.0f);
+ConVar sv_neo_bot_cloak_assault("sv_neo_bot_cloak_assault", "1", FCVAR_NONE, "Added Assault motion vision multiplier against a moving target", true, 0.0f, true, 10.0f);
+// Support struggles to pick out cloak, thermal vision on or off
+ConVar sv_neo_bot_cloak_support("sv_neo_bot_cloak_support", "0.7", FCVAR_NONE, "Support cloak hazard multiplier", true, 0.0f, true, 1.0f);
+ConVar sv_neo_bot_cloak_grace("sv_neo_bot_cloak_grace", "0.5", FCVAR_NONE, "Seconds out of view before a noticed target must be noticed again", true, 0.0f, true, 5.0f);
+// Bot detection skill per difficulty: the upper bound of the fog roll for plainly visible targets, and the
+// base of the notice hazard multiplier for cloaked and dark targets (see GetBotNoticeSkillRatio)
 // e.g. 0 implies the bot is oblivious to anything, while 1.0 implies a bot that can roll very high on detection checks
 ConVar sv_neo_bot_cloak_detection_threshold_ratio_easy("sv_neo_bot_cloak_detection_threshold_ratio_easy", "0.35", FCVAR_NONE, "Bot cloak detection threshold for easy difficulty observers", true, 0.0f, true, 1.0f);
 ConVar sv_neo_bot_cloak_detection_threshold_ratio_normal("sv_neo_bot_cloak_detection_threshold_ratio_normal", "0.40", FCVAR_NONE, "Bot cloak detection threshold for normal difficulty observers", true, 0.0f, true, 1.0f);
 ConVar sv_neo_bot_cloak_detection_threshold_ratio_hard("sv_neo_bot_cloak_detection_threshold_ratio_hard", "0.45", FCVAR_NONE, "Bot cloak detection threshold for hard difficulty observers", true, 0.0f, true, 1.0f);
 ConVar sv_neo_bot_cloak_detection_threshold_ratio_expert("sv_neo_bot_cloak_detection_threshold_ratio_expert", "0.50", FCVAR_NONE, "Bot cloak detection threshold for expert difficulty observers", true, 0.0f, true, 1.0f);
 
-// Bot Cloak Detection Bonus Factors
-// Used in CNEO_Player::GetFogObscuredRatio to determine if the bot (me) can detect a cloaked target given circumstances
-// Style guide:
-// - positive values mean the cloak effect of the target player is more easily detectable by a bot observer
-// - ideally all of these values are positive so the bonus is monotonically increasing
-// - see CNEO_Player::IsHiddenByFog for base detection rates by difficulting rating of bot observer
-ConVar sv_neo_bot_cloak_debug_perceive_always_on("sv_neo_bot_cloak_debug_perceive_always_on", "0", FCVAR_CHEAT,
-	"Debug: Force bots to perceive all players as having cloaking on all the time", true, 0, true, 1);
-
-ConVar sv_neo_bot_cloak_detection_bonus_disruption_effect("sv_neo_bot_cloak_detection_bonus_disruption_effect", "30", FCVAR_NONE,
-	"Bot cloak detection bonus for target being surrounded by the blue disruption effect", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_assault_motion_vision("sv_neo_bot_cloak_detection_bonus_assault_motion_vision", "60", FCVAR_NONE,
-	"Bot cloak detection bonus for assault class detecting movement with motion vision", true, 0, true, 100);
-
-// Support has difficulty seeing cloak in thermal vision
-ConVar sv_neo_bot_cloak_detection_bonus_non_support("sv_neo_bot_cloak_detection_bonus_non_support", "5", FCVAR_NONE,
-	"Bot cloak detection bonus for non-support classes", true, 0, true, 100);
-
-// 0.7 dot product is about a 45 degree half hangle for a 90 degree cone
-ConVar sv_neo_bot_cloak_detection_aim_bonus_dot_threshold("sv_neo_bot_cloak_detection_aim_bonus_dot_threshold", "0.3", FCVAR_NONE,
-	"Bot cloak detection bonus minimum dot product threshold for aim bonus", true, 0.01, true, 0.7);
-
-ConVar sv_neo_bot_cloak_detection_bonus_observer_stationary("sv_neo_bot_cloak_detection_bonus_observer_stationary", "10", FCVAR_NONE,
-	"Bot cloak detection bonus for observer being stationary", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_observer_walking("sv_neo_bot_cloak_detection_bonus_observer_walking", "5", FCVAR_NONE,
-	"Bot cloak detection bonus for observer walking", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_target_running("sv_neo_bot_cloak_detection_bonus_target_running", "10", FCVAR_NONE,
-	"Bot cloak detection bonus for target running", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_target_moving("sv_neo_bot_cloak_detection_bonus_target_moving", "5", FCVAR_NONE,
-	"Bot cloak detection bonus for target moving", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_target_standing("sv_neo_bot_cloak_detection_bonus_target_standing", "5", FCVAR_NONE,
-	"Bot cloak detection bonus for target standing", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_scope_range("sv_neo_bot_cloak_detection_bonus_scope_range", "10", FCVAR_NONE,
-	"Bot cloak detection bonus for being in scope range", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_shotgun_range("sv_neo_bot_cloak_detection_bonus_shotgun_range", "60", FCVAR_NONE,
-	"Bot cloak detection bonus for being in shotgun range", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_melee_range("sv_neo_bot_cloak_detection_bonus_melee_range", "80", FCVAR_NONE,
-	"Bot cloak detection bonus for being in melee range", true, 0, true, 100);
-
-ConVar sv_neo_bot_cloak_detection_bonus_per_injury("sv_neo_bot_cloak_detection_bonus_per_injury", "5", FCVAR_NONE,
-	"Bot cloak detection bonus per injury event", true, 0, true, 100);
-
-// TODO: Lighting information is not yet baked into NavAreas, so we would need to implement that for bots to detect based on lighting
-// See "FIXMEL4DTOMAINMERGE" for how  NavArea::ComputeLighting() is not fully implemented 
-ConVar sv_neo_bot_cloak_detection_bonus_lighting_enabled("sv_neo_bot_cloak_detection_bonus_lighting_enabled", "0", FCVAR_NONE,
-	"Enable/Disable bot cloak detection lighting bonus", false, 0, false, 1);
-
-// Depends on sv_neo_bot_cloak_detection_bonus_lighting_enabled
-ConVar sv_neo_bot_cloak_detection_bonus_lighting("sv_neo_bot_cloak_detection_bonus_lighting", "0", FCVAR_NONE,
-	"Bot cloak detection bonus for target being in a well lit area (scaled by light intensity ratio 0.0-1.0)", true, 0, true, 100);
-
+// Nav light bands: at or below the dark level a target gives away no light cue, at or above the lit level the cue is
+// full and an uncloaked target is plainly visible.
+ConVar sv_neo_bot_light_dark("sv_neo_bot_light_dark", "0.1", FCVAR_NONE, "Nav light at or below which a target is fully in the dark", true, 0.0f, true, 1.0f);
+ConVar sv_neo_bot_light_lit("sv_neo_bot_light_lit", "0.35", FCVAR_NONE, "Nav light at or above which a target is fully lit", true, 0.0f, true, 1.0f);
+ConVar sv_neo_bot_night_floor("sv_neo_bot_night_floor", "0.3", FCVAR_NONE, "Nav light an observer with night vision on sees at least", true, 0.0f, true, 1.0f);
+ConVar sv_neo_bot_cloak_reveal_degrees("sv_neo_bot_cloak_reveal_degrees", "3", FCVAR_NONE, "Bot cloak reveal half-angle in degrees", true, 0.1f, true, 10.0f);
 
 ConVar sv_neo_infinite_cloak("sv_neo_infinite_cloak", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Don't drain cloak", true, 0, true, 1);
 
@@ -364,6 +317,26 @@ bool CNEO_Player::RequestSetLoadout(int loadoutNumber)
 		return false;
 	}
 
+	// XP eligibility first, so ineligible requests fall back to the default
+	// slot without paying for the validation entity below
+	if (loadoutNumber+1 > CNEOWeaponLoadout::GetNumberOfLoadoutWeapons(CNEOWeaponLoadout::GetEffectiveXP(m_iXP), iLoadoutClass))
+	{
+		DevMsg("Insufficient XP for %s\n", pszWepName);
+		// Slot 0 is the floor; if even it is ineligible there is nothing to fall back to
+		if (loadoutNumber == 0)
+		{
+			return false;
+		}
+		// Grant the default slot now, but keep the requested pick so Spawn()
+		// re-requests it once the player has the XP (matches prior behavior)
+		if (!RequestSetLoadout(0))
+		{
+			return false;
+		}
+		m_iLoadoutWepChoice = loadoutNumber;
+		return true;
+	}
+
 	EHANDLE pEnt;
 	pEnt = CreateEntityByName(pszWepName);
 
@@ -396,14 +369,6 @@ bool CNEO_Player::RequestSetLoadout(int loadoutNumber)
 		Assert(false);
 		Warning("CNEO_Player::RequestSetLoadout: Not a Neo primary weapon: %s\n", pszWepName);
 		result = false;
-	}
-
-	if (!sv_neo_ignore_wep_xp_limit.GetBool() &&
-			loadoutNumber+1 > CNEOWeaponLoadout::GetNumberOfLoadoutWeapons(m_iXP,
-				sv_neo_dev_loadout.GetBool() ? NEO_LOADOUT_DEV : classChosen))
-	{
-		DevMsg("Insufficient XP for %s\n", pszWepName);
-		result = RequestSetLoadout(0);
 	}
 
 	if (result)
@@ -590,10 +555,8 @@ CNEO_Player::CNEO_Player()
 	V_memset(m_szNeoName.GetForModify(), 0, sizeof(m_szNeoName));
 	m_bNeoNameHasSet = false;
 	V_memset(m_szNeoClantag.GetForModify(), 0, sizeof(m_szNeoClantag));
-	V_memset(m_szNeoCrosshair.GetForModify(), 0, sizeof(m_szNeoCrosshair));
 
 	m_bInThermOpticCamo = m_bInVision = false;
-	m_bHasBeenAirborneForTooLongToSuperJump = false;
 	m_bInAim = false;
 	m_bCarryingGhost = false;
 	m_bInLean = NEO_LEAN_NONE;
@@ -605,11 +568,8 @@ CNEO_Player::CNEO_Player()
 	V_memset(m_pszTestMessage.GetForModify(), 0, sizeof(m_pszTestMessage));
 
 	m_flCamoAuxLastTime = 0;
-	m_nVisionLastTick = 0;
-	m_flLastAirborneJumpOkTime = 0;
-	m_flLastSuperJumpTime = 0;
+	m_flVisionLastTime = 0;
 	m_botThermOpticCamoDisruptedTimer.Invalidate();
-
 
 	m_bFirstDeathTick = true;
 	m_bCorpseSet = false;
@@ -697,9 +657,15 @@ void CNEO_Player::Spawn(void)
 		if (forcedBotClass == NEO_CLASS_RANDOM)
 		{
 			if (auto* thisBot = ToNEOBot(this))
+			{
 				m_iNextSpawnClassChoice = thisBot->ChooseRandomClass();
+				m_iNeoClass = m_iNextSpawnClassChoice;
+				m_iLoadoutWepChoice = thisBot->ChooseRandomWeaponIndex();
+			}
 			else
+			{
 				AssertMsg(false, "this IsBot() but can't convert to NEO bot!?");
+			}
 		}
 		else
 		{
@@ -725,6 +691,7 @@ void CNEO_Player::Spawn(void)
 	}
 
 	BaseClass::Spawn();
+	FixupOnGroundFlag();
 
 	SetMaxHealth(MAX_HEALTH_FOR_CLASS[m_iNeoClass]);
 	SetHealth(GetMaxHealth());
@@ -737,20 +704,38 @@ void CNEO_Player::Spawn(void)
 	m_flCamoAuxLastTime = 0;
 
 	m_bInVision = false;
-	m_nVisionLastTick = 0;
+	m_flVisionLastTime = 0;
 	m_bInLean = NEO_LEAN_NONE;
 	m_bCorpseSet = false;
 	m_bAllowGibbing = true;
 	m_bIneligibleForLoadoutPick = false;
 
-	static_assert(_ARRAYSIZE(m_rfAttackersScores) == MAX_PLAYERS_ARRAY_SAFE);
-	static_assert(_ARRAYSIZE(m_rfAttackersAccumlator) == MAX_PLAYERS_ARRAY_SAFE);
-	static_assert(_ARRAYSIZE(m_rfAttackersHits) == MAX_PLAYERS_ARRAY_SAFE);
-	for (int i = 0; i < MAX_PLAYERS_ARRAY_SAFE; ++i)
+	static_assert(_ARRAYSIZE(m_riAttackersScores) == MAX_PLAYERS_ARRAY_SAFE);
+	static_assert(_ARRAYSIZE(m_rflAttackersAccumlator) == MAX_PLAYERS_ARRAY_SAFE);
+	static_assert(_ARRAYSIZE(m_riAttackersHits) == MAX_PLAYERS_ARRAY_SAFE);
+	V_memset(m_riAttackersScores, 0, sizeof(m_riAttackersScores));
+	V_memset(m_rflAttackersAccumlator, 0, sizeof(m_rflAttackersAccumlator));
+	V_memset(m_riAttackersHits, 0, sizeof(m_riAttackersHits));
+
+	// Also set zero on other player's held stats of this player's index, needed
+	// for gamemodes where player respawn within a round
+	const int thisIdx = entindex();
+	for (int pIdx = 1; pIdx <= gpGlobals->maxClients; ++pIdx)
 	{
-		m_rfAttackersScores.GetForModify(i) = 0;
-		m_rfAttackersAccumlator.GetForModify(i) = 0.0f;
-		m_rfAttackersHits.GetForModify(i) = 0;
+		if (pIdx == thisIdx)
+		{
+			continue;
+		}
+
+		auto *pNeoOther = static_cast<CNEO_Player *>(UTIL_PlayerByIndex(pIdx));
+		if (!pNeoOther || pNeoOther->IsHLTV())
+		{
+			continue;
+		}
+
+		pNeoOther->m_riAttackersScores[thisIdx] = 0;
+		pNeoOther->m_rflAttackersAccumlator[thisIdx] = 0.0f;
+		pNeoOther->m_riAttackersHits[thisIdx] = 0;
 	}
 
 	m_flRanOutSprintTime = 0.0f;
@@ -813,65 +798,6 @@ void CNEO_Player::Lean(void)
 	{
 		Assert(GetBaseAnimating());
 		GetBaseAnimating()->SetBoneController(0, vm->lean(this));
-	}
-}
-
-void CNEO_Player::CheckVisionButtons()
-{
-	if (m_iNeoClass == NEO_CLASS_VIP)
-		return;
-
-	if (gpGlobals->tickcount - m_nVisionLastTick < TIME_TO_TICKS(0.1f))
-	{
-		return;
-	}
-
-	if (m_afButtonPressed & IN_VISION)
-	{
-		if (IsAlive())
-		{
-			m_nVisionLastTick = gpGlobals->tickcount;
-
-			m_bInVision = !m_bInVision;
-
-			if (m_bInVision)
-			{
-				CRecipientFilter filter;
-
-				// NEO TODO/FIXME (Rain): optimise this loop to once per cycle instead of repeating for each client
-				for (int i = 1; i <= gpGlobals->maxClients; ++i)
-				{
-					if (edict()->m_EdictIndex == i)
-					{
-						continue;
-					}
-
-					auto player = UTIL_PlayerByIndex(i);
-					if (!player || !player->IsDead() || player->GetObserverMode() != OBS_MODE_IN_EYE)
-					{
-						continue;
-					}
-
-					if (player->GetObserverTarget() == this)
-					{
-						filter.AddRecipient(player);
-					}
-				}
-
-				if (filter.GetRecipientCount() > 0)
-				{
-					static int visionToggle = CBaseEntity::PrecacheScriptSound("NeoPlayer.VisionOn");
-
-					EmitSound_t params;
-					params.m_bEmitCloseCaption = false;
-					params.m_hSoundScriptHandle = visionToggle;
-					params.m_pOrigin = &GetAbsOrigin();
-					params.m_nChannel = CHAN_ITEM;
-
-					EmitSound(filter, edict()->m_EdictIndex, params);
-				}
-			}
-		}
 	}
 }
 
@@ -1193,47 +1119,18 @@ void CNEO_Player::PreThink(void)
 		Lean();
 	}
 
-	// NEO HACK (Rain): Just bodging together a check for if we're allowed
-	// to superjump, or if we've been airborne too long for that.
-	// Ideally this should get cleaned up and moved to wherever
-	// the regular engine jump does a similar check.
-	bool newNetAirborneVal;
-	if (IsAirborne())
+	if (TheNavMesh)
 	{
-		m_flLastAirborneJumpOkTime = gpGlobals->curtime;
-		const float deltaTime = gpGlobals->curtime - m_flLastAirborneJumpOkTime;
-		const float leeway = 0.5f;
-		if (deltaTime > leeway)
+		// NEO TODO (Adam) do this in OnNavAreaChanged instead
+		const CNavArea* pArea = GetLastKnownArea();
+		const char* placeName = pArea ? TheNavMesh->PlaceToName(pArea->GetPlace()) : NULL;
+		if (!placeName || !placeName[0])
 		{
-			newNetAirborneVal = false;
-			m_flLastAirborneJumpOkTime = gpGlobals->curtime;
+			placeName = "";
 		}
-		else
+		if (Q_strcmp(m_szLastPlaceName.Get(), placeName))
 		{
-			newNetAirborneVal = true;
-		}
-	}
-	else
-	{
-		newNetAirborneVal = false;
-	}
-	// Only send the network update if we actually changed state
-	if (m_bHasBeenAirborneForTooLongToSuperJump != newNetAirborneVal)
-	{
-		m_bHasBeenAirborneForTooLongToSuperJump = newNetAirborneVal;
-		NetworkStateChanged();
-	}
-
-	if (m_iNeoClass == NEO_CLASS_RECON &&
-		(m_afButtonPressed & IN_JUMP) && (m_nButtons & IN_SPEED) &&
-		IsAllowedToSuperJump())
-	{
-		SuitPower_Drain(SUPER_JMP_COST);
-		bool forward = m_nButtons & IN_FORWARD;
-		bool backward = m_nButtons & IN_BACK;
-		if (forward xor backward)
-		{
-			SuperJump();
+			Q_strncpy(m_szLastPlaceName.GetForModify(), placeName, sizeof(m_szLastPlaceName));
 		}
 	}
 }
@@ -1279,12 +1176,14 @@ void CNEO_Player::PlayCloakSound(bool removeLocalPlayer)
 		params.m_bEmitCloseCaption = false;
 		params.m_hSoundScriptHandle = (m_bInThermOpticCamo ? tocOn : tocOff);
 		params.m_pOrigin = &GetAbsOrigin();
-		params.m_nChannel = CHAN_VOICE;
+		params.m_nChannel = CHAN_VOICE; // NEO TODO (Adam) This doesn't change the channel this sound is played on, set correct channel in sound script
 
 		EmitSound(filter, edict()->m_EdictIndex, params);
+	}
 
-		// for emulating bot visibility of cloak initiation flash
-		// effect lasts 0.5 seconds, but allow 200-300ms leeway with GetFogObscuredRatio cache window
+	// The cloak-on flash is visible whether or not anyone hears the sound; turning cloak off does not flash
+	if (m_bInThermOpticCamo)
+	{
 		m_botThermOpticCamoDisruptedTimer.Start(0.2f);
 	}
 }
@@ -1355,75 +1254,195 @@ void CNEO_Player::CheckThermOpticButtons()
 // This has been repurposed for cloaking/fog of war logic
 // to fit in with existing bot APIs
 //-----------------------------------------------------------------------------
+// Players this close touch, so the observer notices the target by bumping into it
+constexpr float BUMP_REVEAL_RANGE = 16.0f;
+
+// Skill ratio at which the notice hazard multiplier reaches zero, and the Hard ratio it is scaled to
+constexpr float NOTICE_SKILL_RATIO_FLOOR = 0.27f;
+constexpr float NOTICE_SKILL_RATIO_HARD = 0.45f;
+
+static float GetBotNoticeSkillRatio()
+{
+	switch (neo_bot_difficulty.GetInt())
+	{
+	case CNEOBot::EASY:
+		return sv_neo_bot_cloak_detection_threshold_ratio_easy.GetFloat();
+	case CNEOBot::NORMAL:
+		return sv_neo_bot_cloak_detection_threshold_ratio_normal.GetFloat();
+	case CNEOBot::HARD:
+		return sv_neo_bot_cloak_detection_threshold_ratio_hard.GetFloat();
+	default:
+		return sv_neo_bot_cloak_detection_threshold_ratio_expert.GetFloat();
+	}
+}
+
+// One skill setting drives both the fog roll and the notice hazard, so difficulty is tuned in one place.
+static float GetBotNoticeHazardScale()
+{
+	return Max(0.0f, (GetBotNoticeSkillRatio() - NOTICE_SKILL_RATIO_FLOOR) / (NOTICE_SKILL_RATIO_HARD - NOTICE_SKILL_RATIO_FLOOR));
+}
+
+// Answers from the latest sight check, which bots make through IsHiddenFromSight.
 bool CNEO_Player::IsHiddenByFog(CBaseEntity* target) const
 {
-	if (!target)
+	auto targetPlayer = ToNEOPlayer(target);
+	if (!targetPlayer || !IsIndexIntoPlayerArrayValid(targetPlayer->entindex()))
 	{
 		return false;
 	}
 
-	auto targetPlayer = ToNEOPlayer(target);
-	if (targetPlayer == nullptr)
+	return m_playerFogCache[targetPlayer->entindex()].m_bIsHidden;
+}
+
+// Notice budgets use their own random stream, so they stay independent of any reseeding of the shared one.
+class CNoticeRandomStream : public CUniformRandomStream
+{
+public:
+	CNoticeRandomStream()
 	{
-		return false; // Not a player that is affected by cloaking/etc
+		// seed from the clock so each server process draws a different sequence
+		SetSeed(static_cast<int>(Plat_MSTime() & 0x7fffffff));
+	}
+};
+
+// Returns null for a target the observer never has to notice.
+CNEO_Player_FogCacheEntry* CNEO_Player::GetSightCacheEntry(CNEO_Player* targetPlayer) const
+{
+	if (!targetPlayer)
+	{
+		return nullptr;
 	}
 
-	if (GetTeamNumber() == targetPlayer->GetTeamNumber())
+	if (NEORules()->IsTeamplay() && GetTeamNumber() == targetPlayer->GetTeamNumber())
 	{
-		return false; // Teammates are always labeled with IFF
+		// Teammates are always labeled with IFF, unless in DM
+		return nullptr;
 	}
 
-	// Check visibility cache for this player
 	int playerIndex = targetPlayer->entindex();
 	if (!IsIndexIntoPlayerArrayValid(playerIndex))
 	{
+		return nullptr;
+	}
+
+	// What a bot noticed about one life of a player says nothing about the next one, or about whoever takes the slot.
+	CNEO_Player_FogCacheEntry& cacheEntry = m_playerFogCache[playerIndex];
+	const int targetSerial = targetPlayer->GetRefEHandle().GetSerialNumber();
+	if (cacheEntry.m_iTargetSerial != targetSerial || cacheEntry.m_iTargetTeam != targetPlayer->GetTeamNumber()
+		|| cacheEntry.m_flTargetDeathTime != targetPlayer->GetDeathTime())
+	{
+		cacheEntry = CNEO_Player_FogCacheEntry();
+		cacheEntry.m_iTargetSerial = targetSerial;
+		cacheEntry.m_iTargetTeam = targetPlayer->GetTeamNumber();
+		cacheEntry.m_flTargetDeathTime = targetPlayer->GetDeathTime();
+	}
+
+	return &cacheEntry;
+}
+
+// Bumping into someone gives them away, however well hidden.
+bool CNEO_Player::NoticeByBump(CNEO_Player* targetPlayer, CNEO_Player_FogCacheEntry& cacheEntry) const
+{
+	if (GetAbsOrigin().DistToSqr(targetPlayer->GetAbsOrigin()) >= Square(BUMP_REVEAL_RANGE))
+	{
 		return false;
 	}
 
-	CNEO_Player_FogCacheEntry& cacheEntry = m_playerFogCache[playerIndex];
+	const float now = gpGlobals->curtime;
+	cacheEntry.m_flUpdateTime = now;
+	cacheEntry.m_flLastInView = now;
+	cacheEntry.m_bNoticed = true;
+	cacheEntry.m_flRollTime = now;
+	cacheEntry.m_bRollHidden = false;
+	cacheEntry.m_bIsHidden = false;
+	return true;
+}
 
-	// If cache is fresh (within 200ms human reaction time), use cached boolean result
-	if (gpGlobals->curtime - cacheEntry.m_flUpdateTime < 0.2f) // 200ms cache window
+void CNEO_Player::NoteOutOfSight(CNEO_Player* targetPlayer) const
+{
+	CNEO_Player_FogCacheEntry* cacheEntry = GetSightCacheEntry(targetPlayer);
+	if (!cacheEntry || NoticeByBump(targetPlayer, *cacheEntry))
+	{
+		return;
+	}
+
+	cacheEntry->m_flLastOutOfSight = gpGlobals->curtime;
+}
+
+bool CNEO_Player::IsHiddenFromSight(CNEO_Player* targetPlayer, bool inView) const
+{
+	CNEO_Player_FogCacheEntry* pCacheEntry = GetSightCacheEntry(targetPlayer);
+	if (!pCacheEntry)
+	{
+		return false;
+	}
+
+	CNEO_Player_FogCacheEntry& cacheEntry = *pCacheEntry;
+	const float now = gpGlobals->curtime;
+	if (cacheEntry.m_flUpdateTime == now)
 	{
 		return cacheEntry.m_bIsHidden;
 	}
-	else // Cache is stale or new entry, calculate and update
+
+	if (NoticeByBump(targetPlayer, cacheEntry))
+	{
+		return false;
+	}
+
+	const float grace = sv_neo_bot_cloak_grace.GetFloat();
+	bool seenAtOnce = false;
+	const float noticeRate = GetCloakNoticeRate(targetPlayer, seenAtOnce);
+	const float cloakRatio = seenAtOnce ? 0.0f : expf(-noticeRate);
+	cacheEntry.m_flObscuredRatio = cloakRatio; // for debugging
+
+	// A cloaked target, or an uncloaked one in the dark, must be noticed; any other target is plainly visible.
+	const bool cloaked = targetPlayer->GetInThermOpticCamo() && !targetPlayer->IsCarryingGhost();
+	const bool plain = !cloaked && seenAtOnce;
+
+	// Notice accrues only over time the target stays in view; a gap longer than the grace starts a new exposure.
+	if (inView)
+	{
+		// A sight check long after the last one cannot vouch for the time between them.
+		constexpr float MAX_SIGHT_CHECK_GAP = 0.5f;
+		const bool keptInView = cacheEntry.m_flLastInView >= 0.0f && cacheEntry.m_flLastInView == cacheEntry.m_flUpdateTime
+			&& cacheEntry.m_flLastOutOfSight < cacheEntry.m_flLastInView && now - cacheEntry.m_flLastInView <= MAX_SIGHT_CHECK_GAP;
+		if (!keptInView && (cacheEntry.m_flLastInView < 0.0f || now - cacheEntry.m_flLastInView > grace))
+		{
+			// Draw once per exposure, so query frequency cannot create extra chances.
+			const float minUniform = 0.000001f;
+			static CNoticeRandomStream s_noticeRandom;
+			cacheEntry.m_flHazard = -logf(s_noticeRandom.RandomFloat(minUniform, 1.0f));
+			cacheEntry.m_bNoticed = false;
+		}
+		const float dt = keptInView ? now - cacheEntry.m_flLastInView : 0.0f;
+		cacheEntry.m_flLastInView = now;
+
+		if (!cacheEntry.m_bNoticed)
+		{
+			// Fog is rolled apart below.
+			cacheEntry.m_flHazard -= noticeRate * dt;
+			cacheEntry.m_bNoticed = seenAtOnce || cacheEntry.m_flHazard <= 0.0f;
+		}
+	}
+	cacheEntry.m_flUpdateTime = now;
+
+	// Fog hides any target, noticed or not, re-rolled at human reaction time.
+	if (now - cacheEntry.m_flRollTime >= 0.2f)
 	{
 		// Bot difficulty perception roll range
 		// This value acts as the upper bound for the bot's detection "roll" as a proxy for skill.
 		// Higher range = higher potential rolls = higher likelihood of exceeding the obscuredRatio (detect the target).
-		float fBotDifficultyRange = 1.0f;
-		if (IsBot())
-		{
-			switch (neo_bot_difficulty.GetInt())
-			{
-			case CNEOBot::EASY:
-				fBotDifficultyRange = sv_neo_bot_cloak_detection_threshold_ratio_easy.GetFloat();
-				break;
-			case CNEOBot::NORMAL:
-				fBotDifficultyRange = sv_neo_bot_cloak_detection_threshold_ratio_normal.GetFloat();
-				break;
-			case CNEOBot::HARD:
-				fBotDifficultyRange = sv_neo_bot_cloak_detection_threshold_ratio_hard.GetFloat();
-				break;
-			case CNEOBot::EXPERT:
-				fBotDifficultyRange = sv_neo_bot_cloak_detection_threshold_ratio_expert.GetFloat();
-				break;
-			default:
-				fBotDifficultyRange = sv_neo_bot_cloak_detection_threshold_ratio_expert.GetFloat();
-				break;
-			}
-		}
+		const float fBotDifficultyRange = IsBot() ? GetBotNoticeSkillRatio() : 1.0f;
 
-		float obscuredRatio = GetFogObscuredRatio(target);
-		bool isHidden = RandomFloat(0.0f, fBotDifficultyRange) < obscuredRatio;
-
-		cacheEntry.m_flObscuredRatio = obscuredRatio; // for debugging
-		cacheEntry.m_bIsHidden = isHidden;
-		cacheEntry.m_flUpdateTime = gpGlobals->curtime;
-
-		return isHidden;
+		// CBasePlayer's non-const EyePosition hides the const overload; the base one still calls it virtually.
+		const float fogRatio = GetFogObscuredRatio(CBaseCombatCharacter::EyePosition().DistTo(targetPlayer->WorldSpaceCenter()));
+		cacheEntry.m_bRollHidden = RandomFloat(0.0f, fBotDifficultyRange) < fogRatio;
+		cacheEntry.m_flRollTime = now;
 	}
+
+	const bool unnoticed = !plain && !(cacheEntry.m_bNoticed && now - cacheEntry.m_flLastInView <= grace);
+	cacheEntry.m_bIsHidden = cacheEntry.m_bRollHidden || unnoticed;
+	return cacheEntry.m_bIsHidden;
 }
 
 //-----------------------------------------------------------------------------
@@ -1441,7 +1460,9 @@ float CNEO_Player::GetFogObscuredRatio( CBaseEntity *target ) const
 	auto targetPlayer = ToNEOPlayer( target );
 	if ( targetPlayer )
 	{
-		const float flCloakRatio = GetCloakObscuredRatio( targetPlayer );
+		bool seenAtOnce = false;
+		const float noticeRate = GetCloakNoticeRate(targetPlayer, seenAtOnce);
+		const float flCloakRatio = seenAtOnce ? 0.0f : expf(-noticeRate);
 		return 1.0f - ( 1.0f - flFogRatio ) * ( 1.0f - flCloakRatio );
 	}
 
@@ -1470,17 +1491,41 @@ float CNEO_Player::GetFogObscuredRatio( float range ) const
 	return 0.0f;
 }
 
+// Notice cue rates per second, before skill, gaze and range
+constexpr float NOTICE_STAND_RATE = 0.114f;
+constexpr float NOTICE_LIGHT_RATE = 0.599198f;
+constexpr float NOTICE_MOTION_RATE = 10.0f;
+constexpr float NOTICE_NEAR_RATE = 1.2f;
+constexpr float NOTICE_BLOOD_RATE = 0.2f;
+// Blood on a moving target reads as splatter floating across the room, so it multiplies the motion cue
+constexpr float NOTICE_BLOOD_MOTION = 4.0f;
+// Past a few hits, more splatter adds little to what an observer sees
+constexpr int NOTICE_BLOOD_FULL_INJURIES = 3;
+// Speed at which the motion cue is half strength
+constexpr float NOTICE_MOTION_SPEED = 200.0f;
+// Nearness starts to count inside this range and is full well inside it
+constexpr float NOTICE_NEAR_RANGE = 600.0f;
+// Range term falls to half at the falloff range; the scale makes it one at a typical engagement range
+constexpr float NOTICE_FALLOFF_RANGE = 2000.0f;
+constexpr float NOTICE_RANGE_SCALE = 1.09f;
+// Share of a cue that still shows through a cloak
+constexpr float CLOAK_LIGHT_SHOWS = 0.6f;
+constexpr float CLOAK_MOTION_SHOWS = 0.2f;
+constexpr float CLOAK_NEAR_SHOWS = 0.5f;
+
 //-----------------------------------------------------------------------------
-// Purpose: return 0-1 ratio where zero is not obscured, and 1 is completely obscured
+// Purpose: return the notice rate per second for a hidden target; seenAtOnce is set when the target is noticed at once
 // NEO JANK: If this function is too expensive,
 // players may report that the game gets laggy when in line of sight bots.
 //-----------------------------------------------------------------------------
-float CNEO_Player::GetCloakObscuredRatio(CNEO_Player* target) const
+float CNEO_Player::GetCloakNoticeRate(CNEO_Player* target, bool& seenAtOnce) const
 {
 	VPROF_BUDGET(__FUNCTION__, "NextBotExpensive");
+	seenAtOnce = false;
 
 	if (!target)
 	{
+		seenAtOnce = true;
 		return 0.0f;
 	}
 
@@ -1488,249 +1533,109 @@ float CNEO_Player::GetCloakObscuredRatio(CNEO_Player* target) const
 		&& (GetTeamNumber() == target->GetTeamNumber()) )
 	{
 		// Teammates are always labeled with IFF markers, unless in free-for-all game modes
+		seenAtOnce = true;
 		return 0.0f;
-	}
-
-	// If target is not cloaked, it's not obscured.
-	if (!target->GetInThermOpticCamo() && !sv_neo_bot_cloak_debug_perceive_always_on.GetBool())
-	{
-		return 0.0f; // Not obscured
 	}
 
 	if (target->IsCarryingGhost())
 	{
+		seenAtOnce = true;
 		return 0.0f;
 	}
 
-	// From this point on, assume we are counting bonus points towards observer detection
-	float flDetectionBonus = 0.0f; // # of factors that are helping the observer detect the target
-
+	// Cloaking on and unsuppressed fire flash the target into full view.
 	if (target->GetBotCloakStateDisrupted())
 	{
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_disruption_effect.GetFloat();
+		seenAtOnce = true;
+		return 0.0f;
 	}
 
-	// --- Helper Lambdas for Movement ---
-	constexpr auto isMoving = [](const CNEO_Player* player, float tolerance = 10.0f) {
-		return !player->GetAbsVelocity().IsZero(tolerance);
-		};
-	// Defined a clear threshold for 'running' velocity.
-	constexpr auto isRunning = [](const CNEO_Player* player, float runSpeedThreshold = 200.0f) {
-		return player->GetAbsVelocity().LengthSqr() > (runSpeedThreshold * runSpeedThreshold);
-		};
-
-	bool targetIsRunning = isRunning(target);
-	bool targetIsMoving  = targetIsRunning || isMoving(target);
-
-	// Class Impact:
-	// Assault class motion vision
-	if (GetClass() == NEO_CLASS_ASSAULT && targetIsMoving)
+	float flLight = 0.5f; // not yet on the mesh: assume middling light
+	const CNavArea *area = target->GetLastKnownArea();
+	if (area)
 	{
-		// I have motion vision, but I don't aways have it turned on
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_assault_motion_vision.GetFloat();
+		flLight = Clamp(area->GetLightIntensity(target->GetAbsOrigin()), 0.0f, 1.0f);
 	}
 
-	if (GetClass() != NEO_CLASS_SUPPORT)
+	// Night vision lifts dark areas for the observer, short of full light.
+	if (m_bInVision && HasNightVision())
 	{
-		// Penalize Support as if using thermal vision against cloak
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_non_support.GetFloat();
+		flLight = Max(flLight, sv_neo_bot_night_floor.GetFloat());
 	}
 
-	bool observerIsRunning = isRunning(this);  // Observer (me) is running
-	bool observerIsMoving  = observerIsRunning || isMoving(this); // Observer (me) is moving
+	// Lit-ness runs from 0 in the dark band to 1 in the lit band.
+	const float darkLight = sv_neo_bot_light_dark.GetFloat();
+	const float litLight = Max(sv_neo_bot_light_lit.GetFloat(), darkLight + 0.01f);
+	const float lit = Clamp((flLight - darkLight) / (litLight - darkLight), 0.0f, 1.0f);
 
-	// Observer Movement Impact
-	if (!observerIsMoving) // is NOT moving
+	// An uncloaked target is obscured only below the lit band.
+	const bool cloaked = target->GetInThermOpticCamo() || sv_neo_bot_cloak_debug_perceive_always_on.GetBool();
+	if (!cloaked && lit >= 1.0f)
 	{
-		// movement is most obvious if observer is stationary
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_observer_stationary.GetFloat();
-	}
-	else if (!observerIsRunning) // is walking, and NOT running
-	{
-		// movement is more obvious when the observer is walking rather than running
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_observer_walking.GetFloat();
-	}
-	// if running, is less likely to notice movement
-
-	// Target Movement Impact
-	if (targetIsRunning)
-	{
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_target_running.GetFloat();
-	}
-	else if (targetIsMoving)
-	{
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_target_moving.GetFloat();
+		seenAtOnce = true;
+		return 0.0f; // Not obscured
 	}
 
-	if (!target->IsDucking()) // is standing, and NOT ducking
-	{
-		// target is more obvious when standing at full height
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_target_standing.GetFloat();
-	}
+	const float difficulty = GetBotNoticeHazardScale();
+	const float revealDegrees = sv_neo_bot_cloak_reveal_degrees.GetFloat();
 
-	// Distance Impact
-	// Ranges based on IsRangeGreaterThan numbers from EquipBestWeaponForThreat
-	const Vector& myPos = GetAbsOrigin();
-	float targetDistance = (target->GetAbsOrigin() - myPos).LengthSqr();
-
-	constexpr float scopeRangeSq =  1000.0f * 1000.0f; // also matches GetMaxAttackRange
-	if (targetDistance < scopeRangeSq)
-	{
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_scope_range.GetFloat();
-	}
-
-	constexpr float shotgunRangeSq =  250.0f * 250.0f;
-	if (targetDistance < shotgunRangeSq)
-	{
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_shotgun_range.GetFloat();
-	}
-
-	constexpr float meleeRangeSq =  50.0f * 50.0f;
-	if (targetDistance < meleeRangeSq) {
-		flDetectionBonus += sv_neo_bot_cloak_detection_bonus_melee_range.GetFloat();
-	}
-
-	// Injured Target Impact
-	flDetectionBonus += (float)target->GetBotDetectableBleedingInjuryEvents() * sv_neo_bot_cloak_detection_bonus_per_injury.GetFloat();
-
-	// Lighting Impact
-	// NEO JANK: See "FIXMEL4DTOMAINMERGE" for why this doesn't have any effect yet.
-	// TODO: Lighting is not yet baked into NavAreas with our current tooling
-	if (sv_neo_bot_cloak_detection_bonus_lighting_enabled.GetBool() && TheNavMesh)
-	{
-		CNavArea *area = TheNavMesh->GetNearestNavArea(target->GetAbsOrigin(), true, 500.0f);
-		if (area)
-		{
-			// Until lighting is baked into nav areas, lightIntensity will always return 1
-			float lightIntensity = area->GetLightIntensity(target->GetAbsOrigin());
-			flDetectionBonus += lightIntensity * sv_neo_bot_cloak_detection_bonus_lighting.GetFloat();
-		}
-	}
-
-	// The closer a target is to the bot's center aim, the more noticeable they are
+	// Compute how closely player is looking at the target
 	Vector vEyeForward;
 	AngleVectors(pl.v_angle, &vEyeForward);
 	Vector vToTarget = target->WorldSpaceCenter() - (GetAbsOrigin() + GetViewOffset());
-	vToTarget.NormalizeInPlace();
-	float flDot = vEyeForward.Dot(vToTarget);
-	float flFovBonusRatio = RemapValClamped(flDot, sv_neo_bot_cloak_detection_aim_bonus_dot_threshold.GetFloat(), 1.0f, 0.0f, 1.0f);
-	// Make bonus more pronounced closer to the center and less so at edges
-	flFovBonusRatio *= flFovBonusRatio;
+	const float flRange = vToTarget.NormalizeInPlace();
+	const float flDot = vEyeForward.Dot(vToTarget);
 
-	float obscuredDenominator = 100.0f; // scale from 0-100 percent likelyhood to detect every 200ms
-
-	float obscuredNumerator = Max(0.0f, obscuredDenominator - flDetectionBonus);
-	obscuredNumerator *= (1.0f - flFovBonusRatio);
-
-	float obscuredRatio = obscuredNumerator / obscuredDenominator;
-	obscuredRatio = Clamp(obscuredRatio, 0.0f, 1.0f);
-	return obscuredRatio;
-}
-
-void CNEO_Player::SuperJump(void)
-{
-	Vector forward;
-	AngleVectors(EyeAngles(), &forward);
-
-	// We don't give an upwards boost aside from regular jump
-	forward.z = 0;
-	
-	// Flip direction if jumping backwards
-	if (m_nButtons & IN_BACK)
+	// If the aim is close on target, consider the target spotted
+	if (flDot > cosf(DEG2RAD(revealDegrees)))
 	{
-		forward = -forward;
+		seenAtOnce = true;
+		return 0.0f;
 	}
 
-	float boostIntensity = GetPlayerMaxSpeed();
-	if (m_nButtons & (IN_MOVELEFT | IN_MOVERIGHT))
-	{
-		constexpr float sideWaysNerf = 0.70710678118; // 1 / sqrt(2);
-		boostIntensity *= sideWaysNerf;
-	}
+	const float speedSqr = target->GetAbsVelocity().LengthSqr();
+	const float motion = speedSqr / (Square(NOTICE_MOTION_SPEED) + speedSqr);
+	// Peripheral vision still catches motion.
+	const float gaze = motion + (1.0f - motion) * Square(Max(0.0f, flDot));
+	// Range dims every cue gently; only up close does nearness become a cue of its own.
+	const float range = NOTICE_RANGE_SCALE / (1.0f + Square(flRange / NOTICE_FALLOFF_RANGE));
+	const float minRange = 1.0f;
+	const float nearness = Clamp(Square(NOTICE_NEAR_RANGE / Max(flRange, minRange)) - 1.0f, 0.0f, 1.0f);
+	const float standing = (target->GetFlags() & FL_DUCKING) ? 0.0f : 1.0f;
+	// Blood decals cover the cloak material, but they are small and only show where there is light to see them.
+	const float blood = lit * Min(target->GetBotDetectableBleedingInjuryEvents(), NOTICE_BLOOD_FULL_INJURIES)
+		/ static_cast<float>(NOTICE_BLOOD_FULL_INJURIES);
 
-	// NEO TODO (Rain): handle underwater case
-	// NEO TODO (Rain): handle ladder mounted case
-	// NEO TODO (Rain): handle "mounted" use key context case
+	// Each cue the target gives away adds its own rate; a target that gives away none keeps only the quiet rate.
+	const float quietRate = sv_neo_bot_notice_quiet_rate.GetFloat();
+	const float scale = sv_neo_bot_notice_rate.GetFloat() * difficulty * gaze * range;
+	const float bloodyMotion = motion * (1.0f + NOTICE_BLOOD_MOTION * blood);
+	float rate = scale * (quietRate + NOTICE_STAND_RATE * standing + NOTICE_LIGHT_RATE * lit
+		+ NOTICE_MOTION_RATE * bloodyMotion + NOTICE_NEAR_RATE * nearness + NOTICE_BLOOD_RATE * blood);
 
-	// NEO TODO (Rain): this disabled block below is taken from trigger_push implementation.
-	// Probably wanna do some of this so we handle lag compensation accordingly; needs testing.
-#if(0)
-#if defined( HL2_DLL )
-	// HACK HACK  HL2 players on ladders will only be disengaged if the sf is set, otherwise no push occurs.
-	if ( pOther->IsPlayer() && 
-		pOther->GetMoveType() == MOVETYPE_LADDER )
+	if (cloaked)
 	{
-		if ( !HasSpawnFlags(SF_TRIG_PUSH_AFFECT_PLAYER_ON_LADDER) )
+		float vision = 1.0f;
+		if (GetClass() == NEO_CLASS_ASSAULT)
 		{
-			// Ignore the push
-			return;
+			// motion vision picks out a moving cloak; bots are taken to use it whenever the target moves
+			vision += sv_neo_bot_cloak_assault.GetFloat() * motion;
 		}
-	}
-#endif
+		else if (GetClass() == NEO_CLASS_SUPPORT)
+		{
+			vision = sv_neo_bot_cloak_support.GetFloat();
+		}
 
-	Vector vecPush = (m_flPushSpeed * vecAbsDir);
-	if ((pOther->GetFlags() & FL_BASEVELOCITY) && !lagcompensation->IsCurrentlyDoingLagCompensation())
-	{
-		vecPush = vecPush + pOther->GetBaseVelocity();
-	}
-	if (vecPush.z > 0 && (pOther->GetFlags() & FL_ONGROUND))
-	{
-		pOther->SetGroundEntity(NULL);
-		Vector origin = pOther->GetAbsOrigin();
-		origin.z += 1.0f;
-		pOther->SetAbsOrigin(origin);
+		// The cloak hides part of the light, motion and nearness cues.
+		const float cloakRate = scale * vision * (quietRate + NOTICE_STAND_RATE * standing
+			+ CLOAK_LIGHT_SHOWS * NOTICE_LIGHT_RATE * lit + CLOAK_MOTION_SHOWS * NOTICE_MOTION_RATE * bloodyMotion
+			+ CLOAK_NEAR_SHOWS * NOTICE_NEAR_RATE * nearness + NOTICE_BLOOD_RATE * blood);
+
+		// A cloak never makes a target easier to notice than it would be uncloaked.
+		rate = (lit >= 1.0f) ? cloakRate : Min(cloakRate, rate);
 	}
 
-	pOther->SetBaseVelocity(vecPush);
-	pOther->AddFlag(FL_BASEVELOCITY);
-#endif
-
-	ApplyAbsVelocityImpulse(forward * boostIntensity);
-}
-
-bool CNEO_Player::IsAllowedToSuperJump(void)
-{
-	// NEOJANK: Bots are exempt from certain checks due to their their erratic input control
-	if (!IsBot())
-	{
-		if (!IsSprinting())
-			return false;
-	}
-
-	if (IsCarryingGhost())
-		return false;
-
-	if (GetMoveParent())
-		return false;
-
-	if (IsPlayerUnderwater())
-		return false;
-
-	// Can't superjump whilst airborne (although it is kind of cool)
-	if (m_bHasBeenAirborneForTooLongToSuperJump)
-		return false;
-
-	// Only superjump if we have a reasonable jump direction in mind
-	// NEO TODO (Rain): should we support sideways superjumping?
-	if ((m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT)) == 0)
-	{
-		return false;
-	}
-
-	if (SuitPower_GetCurrentPercentage() < SUPER_JMP_COST)
-		return false;
-
-	if (SUPER_JMP_DELAY_BETWEEN_JUMPS > 0)
-	{
-		m_flLastSuperJumpTime = gpGlobals->curtime;
-		const float deltaTime = gpGlobals->curtime - m_flLastSuperJumpTime;
-		if (deltaTime > SUPER_JMP_DELAY_BETWEEN_JUMPS)
-			return false;
-
-		m_flLastSuperJumpTime = gpGlobals->curtime;
-	}
-
-	return true;
+	return Min(sv_neo_bot_notice_rate_max.GetFloat(), rate);
 }
 
 void CNEO_Player::PostThink(void)
@@ -2341,6 +2246,106 @@ void CNEO_Player::StartShowDmgStats(const CTakeDamageInfo *info)
 		}
 		WRITE_SHORT(attackerIdx);
 		WRITE_STRING(killedWithName);
+
+		AttackersTotals atkTotals[MAX_PLAYERS_ARRAY_SAFE] = {};
+		int iAtkSize = 0;
+		int iMaxDmgs = 0;
+		int iMaxHits = 0;
+
+		// Send server's per-player damage stats. This is the proper damage and
+		// hit count on player's death.
+		const int thisIdx = entindex();
+		for (int pIdx = 1; pIdx <= gpGlobals->maxClients; ++pIdx)
+		{
+			if (pIdx == thisIdx)
+			{
+				continue;
+			}
+
+			auto *pNeoOther = static_cast<CNEO_Player *>(UTIL_PlayerByIndex(pIdx));
+			if (!pNeoOther || pNeoOther->IsHLTV())
+			{
+				continue;
+			}
+
+			const int iDealtDmgs = pNeoOther->m_riAttackersScores[thisIdx];
+			const int iDealtHits = pNeoOther->m_riAttackersHits[thisIdx];
+			const int iTakenDmgs = m_riAttackersScores[pIdx];
+			const int iTakenHits = m_riAttackersHits[pIdx];
+
+			if ((iDealtDmgs > 0 && iDealtHits > 0) || (iTakenDmgs > 0 && iTakenHits > 0))
+			{
+				AttackersTotals *atk = &atkTotals[iAtkSize++];
+				atk->iUserID = pNeoOther->GetUserID();
+				atk->iDealtDmgs = iDealtDmgs;
+				atk->iDealtHits = iDealtHits;
+				atk->iTakenDmgs = iTakenDmgs;
+				atk->iTakenHits = iTakenHits;
+
+				iMaxDmgs = Max(iMaxDmgs, Max(iTakenDmgs, iDealtDmgs));
+				iMaxHits = Max(iMaxHits, Max(iTakenHits, iDealtHits));
+			}
+		}
+
+		// CTG will never hit more than 255 per person, and improbable for hits per person
+		// But for juggernaut or respawns in a round, this can happen
+		ENEOCompactMsgFlag flags = 0;
+		if (iMaxDmgs <= UCHAR_MAX) flags |= NEO_COMPACT_MSG_FLAG_DMGS;
+		if (iMaxHits <= UCHAR_MAX) flags |= NEO_COMPACT_MSG_FLAG_HITS;
+
+		const int iWriteSize = 2 + (V_strlen(killedWithName) + 1) + 1 + 1;
+
+		int iDmgInfoWriteSize = 4;
+		iDmgInfoWriteSize += (flags & NEO_COMPACT_MSG_FLAG_DMGS) ? 2 : 4;
+		iDmgInfoWriteSize += (flags & NEO_COMPACT_MSG_FLAG_HITS) ? 2 : 4;
+
+		// Improbable it'll happen but just in-case
+		int iAtkFirstSize = iAtkSize;
+		if ((iWriteSize + (iAtkSize * iDmgInfoWriteSize)) > MAX_USER_MSG_DATA)
+		{
+			const int iFreeSpace = MAX_USER_MSG_DATA - iWriteSize;
+			iAtkFirstSize = iFreeSpace / iDmgInfoWriteSize;
+			flags |= NEO_COMPACT_MSG_FLAG_EXTRA;
+		}
+
+		// MAX_PLAYERS fits in a byte
+		WRITE_BYTE(static_cast<char>(iAtkFirstSize));
+		WRITE_BYTE(flags);
+
+		for (int i = 0; i < iAtkSize; ++i)
+		{
+			if (i == iAtkFirstSize)
+			{
+				MessageEnd();
+				UserMessageBegin(filter, "KillerDamageInfoExtra");
+				WRITE_BYTE(static_cast<char>(iAtkSize - iAtkFirstSize));
+				WRITE_BYTE(flags);
+			}
+
+			const AttackersTotals *atk = &atkTotals[i];
+			WRITE_LONG(atk->iUserID);
+			if (flags & NEO_COMPACT_MSG_FLAG_DMGS)
+			{
+				WRITE_BYTE(static_cast<unsigned char>(atk->iDealtDmgs));
+				WRITE_BYTE(static_cast<unsigned char>(atk->iTakenDmgs));
+			}
+			else
+			{
+				WRITE_SHORT(static_cast<short>(atk->iDealtDmgs));
+				WRITE_SHORT(static_cast<short>(atk->iTakenDmgs));
+			}
+
+			if (flags & NEO_COMPACT_MSG_FLAG_HITS)
+			{
+				WRITE_BYTE(static_cast<unsigned char>(atk->iDealtHits));
+				WRITE_BYTE(static_cast<unsigned char>(atk->iTakenHits));
+			}
+			else
+			{
+				WRITE_SHORT(static_cast<short>(atk->iDealtHits));
+				WRITE_SHORT(static_cast<short>(atk->iTakenHits));
+			}
+		}
 	}
 	MessageEnd();
 }
@@ -2702,7 +2707,7 @@ void CNEO_Player::FireBullets ( const FireBulletsInfo_t &info )
 	if (!((static_cast<CNEOBaseCombatWeapon*>(GetActiveWeapon()))->GetNeoWepBits() & NEO_WEP_SUPPRESSED))
 	{
 		// cloak disruption from unsuppressed weapons
-		// effect lasts 0.5 seconds, but allow 200-300ms leeway with GetFogObscuredRatio cache window
+		// bots that can see the shooter notice it at once while this timer runs
 		m_botThermOpticCamoDisruptedTimer.Start(0.2f);
 	}
 
@@ -2949,6 +2954,29 @@ void CNEO_Player::PlayStepSound( Vector &vecOrigin,
 bool CNEO_Player::IsCarryingGhost(void) const
 {
 	return GetNeoWepWithBits(this, NEO_WEP_GHOST) != NULL;
+}
+
+// Return the ghost if it is beaconing for this player, by the same rule as the carrier's beacon HUD:
+// the ghost is the active weapon (or carried, with sv_neo_ctg_ghost_beacons_when_inactive) and booted
+CWeaponGhost *CNEO_Player::GetBeaconingGhost(void) const
+{
+	if ( !IsCarryingGhost() )
+	{
+		return nullptr;
+	}
+
+	CBaseCombatWeapon *pCandidate = sv_neo_ctg_ghost_beacons_when_inactive.GetBool()
+		? Weapon_GetSlot( 0 )
+		: GetActiveWeapon();
+
+	CNEOBaseCombatWeapon *pNeoWeapon = assert_cast<CNEOBaseCombatWeapon *>( pCandidate );
+	if ( !pNeoWeapon || !pNeoWeapon->IsGhost() )
+	{
+		return nullptr;
+	}
+
+	CWeaponGhost *pGhost = assert_cast<CWeaponGhost *>( pNeoWeapon );
+	return pGhost->IsBootupCompleted() ? pGhost : nullptr;
 }
 
 bool CNEO_Player::IsObjective(void) const
@@ -3300,46 +3328,6 @@ bool CNEO_Player::ProcessTeamSwitchRequest(int iTeam)
 	return true;
 }
 
-int CNEO_Player::GetAttackersScores(const int attackerIdx) const
-{
-	if (NEORules()->GetGameType() == NEO_GAME_TYPE_DM || NEORules()->GetGameType() == NEO_GAME_TYPE_TDM)
-	{
-		return m_rfAttackersScores.Get(attackerIdx);
-	}
-	return m_rfAttackersScores.Get(attackerIdx);
-}
-
-int CNEO_Player::GetAttackerHits(const int attackerIdx) const
-{
-	return m_rfAttackersHits.Get(attackerIdx);
-}
-
-AttackersTotals CNEO_Player::GetAttackersTotals() const
-{
-	AttackersTotals totals = {};
-
-	const int thisIdx = entindex();
-	for (int pIdx = 1; pIdx <= gpGlobals->maxClients; ++pIdx)
-	{
-		if (pIdx == thisIdx)
-		{
-			continue;
-		}
-
-		auto* neoAttacker = static_cast<CNEO_Player*>(UTIL_PlayerByIndex(pIdx));
-		if (!neoAttacker || neoAttacker->IsHLTV())
-		{
-			continue;
-		}
-
-		totals.dealtDmgs += neoAttacker->GetAttackersScores(thisIdx);
-		totals.takenDmgs += GetAttackersScores(pIdx);
-		totals.dealtHits += neoAttacker->GetAttackerHits(thisIdx);
-		totals.takenHits += GetAttackerHits(pIdx);
-	}
-	return totals;
-}
-
 int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 {
 	NEORules()->SetLastHurt(entindex());
@@ -3363,6 +3351,7 @@ int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 		if (auto *attacker = ToNEOPlayer(info.GetAttacker()))
 		{
 			CNEO_Player* pImpersonated = attacker->GetSpectatorTakeoverPlayerTarget();
+			const int attackerRecIdx = attacker->entindex(); // Record goes to the impersonator's original index
 			const int attackerIdx = pImpersonated ? pImpersonated->entindex() : attacker->entindex();
 			NEORules()->SetLastAttacker(entindex()); // NEO TODO (Adam) Once we can spectate non-players, let last attacker be non-neoplayer (Jeff)
 
@@ -3370,7 +3359,7 @@ int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 			const float flFractionalDamage = info.GetDamage() - floor(info.GetDamage());
 			int iDamage = static_cast<int>(info.GetDamage() - flFractionalDamage);
 
-			float flDmgAccumlator = m_rfAttackersAccumlator.Get(attackerIdx);
+			float flDmgAccumlator = m_rflAttackersAccumlator[attackerRecIdx];
 			flDmgAccumlator += flFractionalDamage;
 			if (flDmgAccumlator >= 1.0f)
 			{
@@ -3378,8 +3367,8 @@ int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 				flDmgAccumlator -= 1.0f;
 			}
 
-			// Mirror team-damage
-			const bool bIsTeamDmg = (attackerIdx != entindex() && attacker->GetTeamNumber() == GetTeamNumber());
+			// Mirror team-damage (unless in DM)
+			const bool bIsTeamDmg = (NEORules()->IsTeamplay() && attackerIdx != entindex() && attacker->GetTeamNumber() == GetTeamNumber());
 			if (bIsTeamDmg)
 			{
 				const float flMirrorMult = NEORules()->MirrorDamageMultiplier();
@@ -3408,9 +3397,9 @@ int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 			// Apply damages/hits numbers
 			if (iDamage > 0)
 			{
-				m_rfAttackersScores.GetForModify(attackerIdx) += Min(iDamage, GetHealth());
-				m_rfAttackersAccumlator.Set(attackerIdx, flDmgAccumlator);
-				m_rfAttackersHits.GetForModify(attackerIdx) += info.GetNumDamageEvents();
+				m_riAttackersScores[attackerRecIdx] += Min(iDamage, GetHealth());
+				m_rflAttackersAccumlator[attackerRecIdx] = flDmgAccumlator;
+				m_riAttackersHits[attackerRecIdx] += info.GetNumDamageEvents();
 
 				if (bIsTeamDmg && sv_neo_teamdamage_kick.GetBool() && NEORules()->IsRoundLive())
 				{
@@ -3423,7 +3412,7 @@ int	CNEO_Player::OnTakeDamage_Alive(const CTakeDamageInfo& info)
 					++m_iBotDetectableBleedingInjuryEvents;
 				}
 
-				if (bIsTeamDmg && NEORules()->IsTeamplay() && attacker->IsBot() && (info.GetDamageType() & botDamageTypes))
+				if (bIsTeamDmg && attacker->IsBot() && (info.GetDamageType() & botDamageTypes))
 				{
 					attacker->m_botPauseFiringTimer.Start(1.0f);
 				}
@@ -3456,6 +3445,15 @@ CBaseEntity* CNEO_Player::GiveNamedItem(const char* szName, int iSubType)
 
 void GiveDet(CNEO_Player* pPlayer)
 {
+	// Cost of -1 XP means no XP cost. Checked before creating the weapon
+	// entity so ineligible players don't pay a create/destroy cycle.
+	const int detXpCost = sv_neo_detpack_xp_limit.GetInt();
+	const bool canHaveDet = (detXpCost < 0 || CNEOWeaponLoadout::GetEffectiveXP(pPlayer->m_iXP) >= detXpCost);
+	if (!canHaveDet)
+	{
+		return;
+	}
+
 	constexpr const char* detpackClassname = "weapon_remotedet";
 	if (!pPlayer->Weapon_OwnsThisType(detpackClassname))
 	{
@@ -3473,23 +3471,12 @@ void GiveDet(CNEO_Player* pPlayer)
 			auto pWeapon = assert_cast<CNEOBaseCombatWeapon*>((CBaseEntity*)pent);
 			if (pWeapon)
 			{
-				const int detXpCost = pWeapon->GetNeoWepXPCost(pPlayer->GetClass());
-				// Cost of -1 XP means no XP cost.
-				const bool canHaveDet = (detXpCost < 0 || pPlayer->m_iXP >= detXpCost);
-
 				pWeapon->SetSubType(0);
-				if (canHaveDet)
-				{
-					DispatchSpawn(pent);
+				DispatchSpawn(pent);
 
-					if (pent != NULL && !(pent->IsMarkedForDeletion()))
-					{
-						pent->Touch(pPlayer);
-					}
-				}
-				else
+				if (pent != NULL && !(pent->IsMarkedForDeletion()))
 				{
-					UTIL_Remove(pWeapon);
+					pent->Touch(pPlayer);
 				}
 			}
 		}
@@ -3503,7 +3490,7 @@ void CNEO_Player::GiveDefaultItems(void)
 	case NEO_CLASS_RECON:
 		GiveNamedItem("weapon_knife");
 		GiveNamedItem("weapon_milso");
-		if (this->m_iXP >= 4) { GiveDet(this); }
+		GiveDet(this);
 		Weapon_Switch(Weapon_OwnsThisType("weapon_milso"));
 		break;
 	case NEO_CLASS_ASSAULT:
@@ -3554,6 +3541,12 @@ void CNEO_Player::GiveLoadoutWeapon(void)
 	//DevMsg("Loadout slot: %i (\"%s\") for %s\n", m_iLoadoutWepChoice.Get(), szWep, GetPlayerName());
 #endif
 
+	// XP eligibility first, so ineligible picks don't pay a weapon entity create/destroy cycle
+	if (m_iLoadoutWepChoice+1 > CNEOWeaponLoadout::GetNumberOfLoadoutWeapons(CNEOWeaponLoadout::GetEffectiveXP(m_iXP), iLoadoutClass))
+	{
+		return;
+	}
+
 	// If I already own this type don't create one
 	const int wepSubType = 0;
 	if (Weapon_OwnsThisType(szWep, wepSubType))
@@ -3577,34 +3570,22 @@ void CNEO_Player::GiveLoadoutWeapon(void)
 	CNEOBaseCombatWeapon *pNeoWeapon = assert_cast<CNEOBaseCombatWeapon*>((CBaseEntity*)pEnt);
 	if (pNeoWeapon)
 	{
-		if (sv_neo_ignore_wep_xp_limit.GetBool() ||
-				m_iLoadoutWepChoice+1 <= CNEOWeaponLoadout::GetNumberOfLoadoutWeapons(m_iXP,
-					sv_neo_dev_loadout.GetBool() ? NEO_LOADOUT_DEV : m_iNeoClass.Get()))
+		pNeoWeapon->SetSubType(wepSubType);
+
+		DispatchSpawn(pEnt);
+
+		if (pEnt != NULL && !(pEnt->IsMarkedForDeletion()))
 		{
-			pNeoWeapon->SetSubType(wepSubType);
-
-			DispatchSpawn(pEnt);
-
-			if (pEnt != NULL && !(pEnt->IsMarkedForDeletion()))
+			RemoveAllItems(false);
+			GiveDefaultItems();
+			if (!BumpWeapon(pNeoWeapon))
 			{
-				RemoveAllItems(false);
-				GiveDefaultItems();
-				if (!BumpWeapon(pNeoWeapon))
-				{
-					UTIL_Remove( pNeoWeapon );
-				}
-				else
-				{
-					pEnt->Touch( this );
-					Weapon_Switch(Weapon_OwnsThisType(szWep));
-				}
+				UTIL_Remove( pNeoWeapon );
 			}
-		}
-		else
-		{
-			if (pEnt != NULL && !(pEnt->IsMarkedForDeletion()))
+			else
 			{
-				UTIL_Remove(pEnt);
+				pEnt->Touch( this );
+				Weapon_Switch(Weapon_OwnsThisType(szWep));
 			}
 		}
 	}
@@ -4162,7 +4143,6 @@ void CNEO_Player::SpawnJuggernautPostDeath()
 		{
 			EmitSound_t soundParams;
 			soundParams.m_pSoundName = "HUD.GhostPickUp";
-			soundParams.m_nChannel = CHAN_GHOST_PICKUP;
 			soundParams.m_bWarnOnDirectWaveReference = false;
 			soundParams.m_bEmitCloseCaption = false;
 			soundParams.m_SoundLevel = ATTN_TO_SNDLVL(ATTN_NONE);
@@ -4252,6 +4232,23 @@ void CNEO_Player::SpectatorTakeoverPlayerPreThink()
 
 		CNEO_Player* pPlayerTakeoverTarget = m_hSpectatorTakeoverPlayerTarget.Get();
 
+		// The target can die, leave, or be taken by another spectator between the request and this swap.
+		if (!pPlayerTakeoverTarget || !pPlayerTakeoverTarget->IsAlive()
+			|| pPlayerTakeoverTarget->m_hSpectatorTakeoverPlayerImpersonatingMe.Get()
+			|| !InSameTeam(pPlayerTakeoverTarget))
+		{
+			m_bSpectatorTakeoverPlayerPending = false;
+			m_hSpectatorTakeoverPlayerTarget = nullptr;
+
+			// Undo the respawn from the request, so the spectator does not get a life of their own.
+			RemoveAllItems(true);
+			State_Transition(STATE_OBSERVER_MODE);
+
+			CSingleUserRecipientFilter filter(this);
+			UTIL_ClientPrintFilter(filter, HUD_PRINTCONSOLE, "Shell takeover failed");
+			return;
+		}
+
 		if (pPlayerTakeoverTarget)
 		{
 			SetClass(pPlayerTakeoverTarget->m_iNeoClass);
@@ -4263,14 +4260,11 @@ void CNEO_Player::SpectatorTakeoverPlayerPreThink()
 			m_HL2Local.m_flSuitPower = pPlayerTakeoverTarget->m_HL2Local.m_flSuitPower;
 
 			m_bInThermOpticCamo = pPlayerTakeoverTarget->m_bInThermOpticCamo;
-			m_bHasBeenAirborneForTooLongToSuperJump = pPlayerTakeoverTarget->m_bHasBeenAirborneForTooLongToSuperJump;
 			m_bInAim = pPlayerTakeoverTarget->m_bInAim;
 			Weapon_SetZoom(pPlayerTakeoverTarget->m_bInAim);
 			m_bCarryingGhost = pPlayerTakeoverTarget->m_bCarryingGhost;
 			m_bInLean = pPlayerTakeoverTarget->m_bInLean;
 			m_flCamoAuxLastTime = pPlayerTakeoverTarget->m_flCamoAuxLastTime;
-			m_flLastAirborneJumpOkTime = pPlayerTakeoverTarget->m_flLastAirborneJumpOkTime;
-			m_flLastSuperJumpTime = pPlayerTakeoverTarget->m_flLastSuperJumpTime;
 			m_botThermOpticCamoDisruptedTimer.Invalidate(); // taken over by player
 			m_bFirstDeathTick = pPlayerTakeoverTarget->m_bFirstDeathTick;
 			m_bCorpseSet = pPlayerTakeoverTarget->m_bCorpseSet;
@@ -4281,8 +4275,31 @@ void CNEO_Player::SpectatorTakeoverPlayerPreThink()
 			m_iBotDetectableBleedingInjuryEvents = pPlayerTakeoverTarget->m_iBotDetectableBleedingInjuryEvents;
 
 			m_bInVision = pPlayerTakeoverTarget->m_bInVision;
-			m_nVisionLastTick = pPlayerTakeoverTarget->m_nVisionLastTick;
+			m_flVisionLastTime = pPlayerTakeoverTarget->m_flVisionLastTime;
 
+			// Just clear this so the attackers scores/hits are based on only when it's
+			// impersonated not including the bot controlled part
+			const int thisIdx = entindex();
+			V_memset(m_riAttackersScores, 0, sizeof(m_riAttackersScores));
+			V_memset(m_rflAttackersAccumlator, 0, sizeof(m_rflAttackersAccumlator));
+			V_memset(m_riAttackersHits, 0, sizeof(m_riAttackersHits));
+			for (int pIdx = 1; pIdx <= gpGlobals->maxClients; ++pIdx)
+			{
+				if (pIdx == thisIdx)
+				{
+					continue;
+				}
+
+				auto *pNeoOther = static_cast<CNEO_Player *>(UTIL_PlayerByIndex(pIdx));
+				if (!pNeoOther || pNeoOther->IsHLTV())
+				{
+					continue;
+				}
+
+				pNeoOther->m_riAttackersScores[thisIdx] = 0;
+				pNeoOther->m_rflAttackersAccumlator[thisIdx] = 0.0f;
+				pNeoOther->m_riAttackersHits[thisIdx] = 0;
+			}
 
 			// Transfer weapons from the takeover target.
 			RemoveAllItems(false);
@@ -4325,11 +4342,40 @@ void CNEO_Player::SpectatorTakeoverPlayerPreThink()
 			SetPlayerTeamModel();
 			InitSprinting();
 
+			TakeOverNoticeOf(pPlayerTakeoverTarget);
+
 			// Put the takeover target in stasis.
 			pPlayerTakeoverTarget->SpectatorTakeoverPlayerInitiate(this);
 		}
 
 		m_bSpectatorTakeoverPlayerPending = false;
+	}
+}
+
+// The body stays where it was and looks the same, so what other players had noticed about it carries over.
+void CNEO_Player::TakeOverNoticeOf(const CNEO_Player* pBody)
+{
+	const int bodyIdx = pBody->entindex();
+	const int thisIdx = entindex();
+	if (!IsIndexIntoPlayerArrayValid(bodyIdx) || !IsIndexIntoPlayerArrayValid(thisIdx))
+	{
+		return;
+	}
+
+	for (int pIdx = 1; pIdx <= gpGlobals->maxClients; ++pIdx)
+	{
+		auto *pObserver = static_cast<CNEO_Player *>(UTIL_PlayerByIndex(pIdx));
+		if (!pObserver || pObserver == this || pObserver == pBody)
+		{
+			continue;
+		}
+
+		CNEO_Player_FogCacheEntry &entry = pObserver->m_playerFogCache[thisIdx];
+		entry = pObserver->m_playerFogCache[bodyIdx];
+		entry.m_flUpdateTime = -1.0f;
+		entry.m_iTargetSerial = GetRefEHandle().GetSerialNumber();
+		entry.m_iTargetTeam = GetTeamNumber();
+		entry.m_flTargetDeathTime = m_flDeathTime;
 	}
 }
 

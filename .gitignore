@@ -17,6 +17,11 @@ out
 
 /game/neo/screenshots
 
+# Mod launcher binary and the appid file it writes at runtime
+/game/neo_linux64
+/game/neo_win64.exe
+/game/steam_appid.txt
+
 # Binary Assets
 /game/**/bin/**
 /game/neo/maps
@@ -25,6 +30,7 @@ out
 /game/neo/particles
 /game/neo/shaders
 /game/neo/models
+/game/neo/modelsrc
 /game/neo/materials/temp
 /game/neo/resource/*.sfd
 /game/neo/resource/*.ttf

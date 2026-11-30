@@ -3,9 +3,10 @@
 #include "bot/neo_bot.h"
 #include "bot/behavior/neo_bot_ctg_carrier.h"
 #include "bot/behavior/neo_bot_ctg_lone_wolf.h"
+#include "bot/neo_bot_ghost_callout.h"
 #include "bot/neo_bot_path_compute.h"
+#include "nav_mesh.h"
 #include "neo_gamerules.h"
-#include "neo_ghost_cap_point.h"
 #include "debugoverlay_shared.h"
 #include "weapon_ghost.h"
 
@@ -69,8 +70,10 @@ void CNEOBotGhostEquipmentHandler::Update( CNEOBot *me )
 
 	EquipBestWeaponForGhoster( me );
 
-	bool bUpdateCallout = m_enemyUpdateTimer.IsElapsed();
-	if ( bUpdateCallout )
+	// Pick a focus enemy on the timer, or at once when the ghost stops showing the current one
+	CBaseEntity *pFocus = m_hCurrentFocusEnemy.Get();
+	const bool bFocusLost = pFocus && !IsValidFocusEnemy( me, pFocus );
+	if ( m_enemyUpdateTimer.IsElapsed() || bFocusLost )
 	{
 		m_enemies.RemoveAll();
 		CollectPlayers( me, nullptr, &m_enemies );
@@ -78,61 +81,23 @@ void CNEOBotGhostEquipmentHandler::Update( CNEOBot *me )
 		m_enemyUpdateTimer.Start( GetUpdateInterval( me ) );
 	}
 
-	// Debug: Highlight the location of the enemy a bot ghost carrier is calling out
-	if ( neo_debug_ghost_carrier.GetBool() )
+	// Check if currently focused enemy has disappeared from beacon range
+	pFocus = m_hCurrentFocusEnemy.Get();
+	if ( !IsValidFocusEnemy( me, pFocus ) )
 	{
-		CBaseEntity *pFocus = m_hCurrentFocusEnemy.Get();
-		if ( pFocus && pFocus->IsPlayer() && pFocus->IsAlive() )
-		{
-			NDebugOverlay::Cross3D( pFocus->GetAbsOrigin(), 20.0f, 255, 0, 0, true, 0.1f );
-		}
+		m_hCurrentFocusEnemy = nullptr;
+		pFocus = nullptr;
 	}
 
-	CBaseEntity *pFocus = m_hCurrentFocusEnemy.Get();
-	if ( pFocus && pFocus->IsAlive() )
+	// Debug: Highlight the location of the enemy a bot ghost carrier is calling out
+	if ( neo_debug_ghost_carrier.GetBool() && pFocus && pFocus->IsPlayer() )
 	{
-		if ( bUpdateCallout )
-		{
-			IGameEvent *event = gameeventmanager->CreateEvent( "ghost_enemy_callout" );
-			if ( event )
-			{
-				event->SetInt( "userid", me->GetUserID() );
-				event->SetInt( "team", me->GetTeamNumber() );
-				event->SetInt( "targetid", pFocus->entindex() );
-				const Vector& pos = pFocus->GetAbsOrigin();
-				event->SetInt( "targetx", pos.x );
-				event->SetInt( "targety", pos.y );
-				event->SetInt( "targetz", pos.z );
-				gameeventmanager->FireEvent( event );
-			}
-		}
+		NDebugOverlay::Cross3D( pFocus->GetAbsOrigin(), 20.0f, 255, 0, 0, true, 0.1f );
+	}
 
-		// Notify teammates to look at the enemy
-		for ( int i = 1; i <= gpGlobals->maxClients; i++ )
-		{
-			CNEO_Player *pTeammate = ToNEOPlayer( UTIL_PlayerByIndex( i ) );
-			if ( !pTeammate || !pTeammate->IsAlive() || pTeammate == me || pTeammate->GetTeamNumber() != me->GetTeamNumber() )
-			{
-				continue;
-			}
-
-			CNEOBot *pBot = ToNEOBot( pTeammate );
-			if ( pBot )
-			{
-				if ( pBot->IsLineOfFireClear( pFocus, CNEOBot::LINE_OF_FIRE_FLAGS_DEFAULT ) )
-				{
-					// NEO Jank: Urge relevant teammate bots look at the enemy
-					pBot->GetBodyInterface()->AimHeadTowards( pFocus, IBody::IMPORTANT, 0.5f, nullptr, "Ghost carrier teammate look override" );
-				}
-				else
-				{
-					// Force updates to known but not visible entity by forgetting them first
-					pBot->GetVisionInterface()->ForgetEntity( pFocus );
-				}
-				pBot->GetVisionInterface()->AddKnownEntity( pFocus ); // keep after ForgetEntity
-			}
-		}
-
+	if ( pFocus )
+	{
+		// NEOBotGhostCallout tells teammates about the enemy the carrier looks at
 		me->GetBodyInterface()->AimHeadTowards( pFocus->WorldSpaceCenter(), IBody::IMPORTANT, 1.0f, nullptr, "Ghost carrier focus look" );
 	}
 }
@@ -176,17 +141,34 @@ void CNEOBotGhostEquipmentHandler::EquipBestWeaponForGhoster( CNEOBot *me )
 	}
 }
 
-float CNEOBotGhostEquipmentHandler::GetUpdateInterval( CNEOBot *me ) const
+bool CNEOBotGhostEquipmentHandler::IsValidFocusEnemy( CNEOBot *me, CBaseEntity *pFocus ) const
 {
-	switch ( me->GetDifficulty() )
+	if ( !pFocus || !pFocus->IsAlive() || pFocus->IsEffectActive( EF_NODRAW ) )
 	{
-	case CNEOBot::EASY:		return 2.5f;
-	case CNEOBot::NORMAL:	return 2.0f;
-	case CNEOBot::HARD:		return 1.5f;
-	case CNEOBot::EXPERT:	return 1.0f;
+		return false;
 	}
 
-	return 3.0f;
+	if ( !me->IsEnemy( pFocus ) )
+	{
+		return false;
+	}
+
+	return me->IsRevealedByMyGhost( pFocus );
+}
+
+float CNEOBotGhostEquipmentHandler::GetUpdateInterval( CNEOBot *me ) const
+{
+	float flInterval = 3.0f;
+	switch ( me->GetDifficulty() )
+	{
+	case CNEOBot::EASY:		flInterval = 2.5f; break;
+	case CNEOBot::NORMAL:	flInterval = 2.0f; break;
+	case CNEOBot::HARD:		flInterval = 1.5f; break;
+	case CNEOBot::EXPERT:	flInterval = 1.0f; break;
+	}
+
+	// Look at each focus enemy long enough for at least one callout to read the carrier's aim
+	return Max( flInterval, NEOBotGhostCallout::GetMinAimHoldTime() );
 }
 
 void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const CUtlVector<CNEO_Player*> &enemies )
@@ -195,9 +177,7 @@ void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const
 	float flBestCalloutMoved = -1.0f;
 	float flBestCalloutDistSq = FLT_MAX;
 	bool bBestCalloutIsNew = false;
-	
-	bool bConsideringOnlyLoSEnemies = false;
-	
+
 	const Vector& vecMyPos = me->GetAbsOrigin();
 
 	for ( int i = 0; i < enemies.Count(); ++i )
@@ -215,8 +195,8 @@ void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const
 			continue;
 		}
 
-		// IsAbleToSee already checks if ghost is booted up to see enemies behind walls
-		if ( !me->GetVisionInterface()->IsAbleToSee( pPlayer, IVision::DISREGARD_FOV ) )
+		// Only the enemies the ghost shows, as a human carrier calls out the beacons on their screen
+		if ( !me->IsRevealedByMyGhost( pPlayer ) )
 		{
 			continue;
 		}
@@ -231,36 +211,6 @@ void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const
 		if ( !bIsNew )
 		{
 			flMoved = ( pPlayer->GetAbsOrigin() - vecLast ).Length();
-		}
-
-		// Any enemies in line of sight have the top priority
-		if ( me->GetVisionInterface()->IsLineOfSightClear( pPlayer->WorldSpaceCenter() ) )
-		{
-			if ( !bConsideringOnlyLoSEnemies )
-			{
-				bConsideringOnlyLoSEnemies = true;
-				pBestCallout = pPlayer;
-				bBestCalloutIsNew = bIsNew;
-				flBestCalloutMoved = flMoved;
-				flBestCalloutDistSq = flDistToMeSq;
-			}
-			else
-			{
-				if ( flDistToMeSq < flBestCalloutDistSq )
-				{
-					pBestCallout = pPlayer;
-					bBestCalloutIsNew = bIsNew;
-					flBestCalloutMoved = flMoved;
-					flBestCalloutDistSq = flDistToMeSq;
-				}
-			}
-			continue;
-		}
-
-		if ( bConsideringOnlyLoSEnemies )
-		{
-			// we don't need to consider other criteria anymore if we are only considering LoS enemies
-			continue;
 		}
 
 		if ( !pBestCallout )
@@ -326,8 +276,7 @@ void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const
 
 	if ( pBestCallout )
 	{
-		// NEO Jank: Ideally we could detect the enemy in the middle of the bot's screen, but they tend to look erratically
-		// It's easier to just set an enemy handle to appromimate a human focusing on calling out one enemy
+		// The carrier looks at its focus enemy, and NEOBotGhostCallout reads that aim as the callout
 		m_hCurrentFocusEnemy = pBestCallout;
 		
 		// Update cache for this enemy so we know how much they moved next time
@@ -336,6 +285,11 @@ void CNEOBotGhostEquipmentHandler::UpdateGhostCarrierCallout( CNEOBot *me, const
 		{
 			m_enemyLastPos[ idx ] = pBestCallout->GetAbsOrigin();
 		}
+	}
+	else
+	{
+		// Nobody is in beacon range
+		m_hCurrentFocusEnemy = nullptr;
 	}
 }
 
@@ -355,13 +309,12 @@ ActionResult< CNEOBot >	CNEOBotCtgCarrier::OnStart( CNEOBot *me, Action< CNEOBot
 {
 	m_chasePath.Invalidate();
 	m_aloneTimer.Invalidate();
-	m_repathTimer.Invalidate();
 	m_path.SetMinLookAheadDistance( me->GetDesiredPathLookAheadRange() );
 
 	m_teammates.RemoveAll();
 	CollectPlayers( me, &m_teammates );
 
-	m_closestCapturePoint = GetNearestCapPoint( me );
+	m_closestCapturePoint = NEORules()->GetNearestGhostCapPoint( me->GetTeamNumber(), me->GetAbsOrigin() );
 
 	UpdateFollowPath( me, m_teammates );
 	return Continue();
@@ -381,12 +334,35 @@ ActionResult< CNEOBot >	CNEOBotCtgCarrier::Update( CNEOBot *me, float interval )
 		return Done( "No longer carrying the ghost" );
 	}
 	
+	if ( NEORules()->IsRoundOver() )
+	{
+		return Done( "Round Over: no CTG objectives to reach" );
+	}
+
 	m_teammates.RemoveAll();
 	CollectPlayers( me, &m_teammates );
 
+	// Check if bot should transition into lone wolf behavior
 	if ( m_teammates.Count() == 0 )
 	{
-		return SuspendFor( new CNEOBotCtgLoneWolf, "I'm the last one!" );
+		const CKnownEntity *threat = me->GetVisionInterface()->GetPrimaryKnownThreat( true );
+		// ATK attackers must keep trying to capture because the clock runs for defenders.
+		if ( !IsAtkAttackingTeam( me->GetTeamNumber() ) && threat && threat->GetEntity() && threat->GetEntity()->IsAlive() )
+		{
+			CNavArea *destArea = TheNavMesh->GetNearestNavArea( m_closestCapturePoint );
+			CNavArea *myArea = me->GetLastKnownArea();
+
+			if ( !destArea || !myArea || !destArea->IsPotentiallyVisible( myArea ) )
+			{
+				return SuspendFor( new CNEOBotCtgLoneWolf, "Last one standing and blocked from capturing!" );
+			}
+		}
+
+		// Lone wolf will drop the ghost and go into enemy seeking behavior
+		if ( m_closestCapturePoint == CNEO_Player::VECTOR_INVALID_WAYPOINT )
+		{
+			return SuspendFor( new CNEOBotCtgLoneWolf, "Looking for enemy since there is no capture point" );
+		}
 	}
 
 	UpdateFollowPath( me, m_teammates );
@@ -394,44 +370,6 @@ ActionResult< CNEOBot >	CNEOBotCtgCarrier::Update( CNEOBot *me, float interval )
 	m_ghostEquipmentHandler.Update( me );
 
 	return Continue();
-}
-
-
-//---------------------------------------------------------------------------------------------
-Vector CNEOBotCtgCarrier::GetNearestCapPoint( const CNEOBot *me ) const
-{
-	if ( !me )
-		return CNEO_Player::VECTOR_INVALID_WAYPOINT;
-
-	const int iMyTeam = me->GetTeamNumber();
-
-	if ( NEORules()->m_pGhostCaps.Count() > 0 )
-	{
-		Vector bestPos = CNEO_Player::VECTOR_INVALID_WAYPOINT;
-		float flNearestCapDistSq = FLT_MAX;
-		for( int i=0; i<NEORules()->m_pGhostCaps.Count(); ++i )
-		{
-			CNEOGhostCapturePoint *pCapPoint = dynamic_cast<CNEOGhostCapturePoint*>( UTIL_EntityByIndex( NEORules()->m_pGhostCaps[i] ) );
-			if (!pCapPoint)
-			{
-				continue;
-			}
-
-			int iCapTeam = pCapPoint->owningTeamAlternate();
-			if ( iCapTeam == iMyTeam )
-			{
-				float distanceToCap = me->GetAbsOrigin().DistToSqr( pCapPoint->GetAbsOrigin() );
-				if ( distanceToCap < flNearestCapDistSq )
-				{
-					flNearestCapDistSq = distanceToCap;
-					bestPos = pCapPoint->GetAbsOrigin();
-				}
-			}
-		}
-		return bestPos;
-	}
-
-	return CNEO_Player::VECTOR_INVALID_WAYPOINT;
 }
 
 
@@ -499,8 +437,7 @@ void CNEOBotCtgCarrier::UpdateFollowPath( CNEOBot *me, const CUtlVector<CNEO_Pla
 	if ( bFoundGoal )
 	{
 		// We need to know where enemies are to determine if we are safe to cap
-		CWeaponGhost *pGhost = dynamic_cast<CWeaponGhost*>( me->Weapon_GetSlot( 0 ) );
-		if ( pGhost && pGhost->IsGhost() && pGhost->IsBootupCompleted() )
+		if ( me->GetBeaconingGhost() )
 		{
 			float flDistMeToGoalSq = me->GetAbsOrigin().DistToSqr( vecGoalPos );
 			
@@ -509,7 +446,8 @@ void CNEOBotCtgCarrier::UpdateFollowPath( CNEOBot *me, const CUtlVector<CNEO_Pla
 			for ( int i = 1; i <= gpGlobals->maxClients; i++ )
 			{
 				CNEO_Player *pPlayer = ToNEOPlayer( UTIL_PlayerByIndex( i ) );
-				if ( pPlayer && pPlayer->IsAlive() && pPlayer->GetTeamNumber() != me->GetTeamNumber() )
+				if ( pPlayer && pPlayer->IsAlive() && pPlayer->GetTeamNumber() != me->GetTeamNumber()
+					&& me->GetVisionInterface()->IsAbleToSee( pPlayer, IVision::DISREGARD_FOV ) )
 				{
 					float dSq = pPlayer->GetAbsOrigin().DistToSqr( vecGoalPos );
 					if ( dSq <= flDistMeToGoalSq )
@@ -524,12 +462,11 @@ void CNEOBotCtgCarrier::UpdateFollowPath( CNEOBot *me, const CUtlVector<CNEO_Pla
 			{
 				m_chasePath.Invalidate();
 
-				if ( !m_path.IsValid() || !m_repathTimer.HasStarted() || m_repathTimer.IsElapsed() )
+				if ( !m_path.IsValid() )
 				{
 					CNEOBotPathCompute( me, m_path, vecGoalPos, FASTEST_ROUTE );
-					m_repathTimer.Start( RandomFloat( 0.3f, 0.5f ) );
 				}
-				
+                
 				m_path.Update( me );
 				return;
 			}
@@ -615,10 +552,9 @@ void CNEOBotCtgCarrier::UpdateFollowPath( CNEOBot *me, const CUtlVector<CNEO_Pla
 
 	if ( bFoundGoal )
 	{
-		if ( !m_path.IsValid() || !m_repathTimer.HasStarted() || m_repathTimer.IsElapsed() )
+		if ( !m_path.IsValid() )
 		{
 			CNEOBotPathCompute( me, m_path, vecGoalPos, SAFEST_ROUTE );
-			m_repathTimer.Start( RandomFloat( 0.5f, 1.0f ) );
 		}
 		m_path.Update( me );
 	}
@@ -630,15 +566,92 @@ void CNEOBotCtgCarrier::UpdateFollowPath( CNEOBot *me, const CUtlVector<CNEO_Pla
 }
 
 //---------------------------------------------------------------------------------------------
+bool CNEOBotCtgCarrier::HasCleanRunToCap( const CNEOBot *me ) const
+{
+	if ( !me->IsCarryingGhost() )
+	{
+		return false;
+	}
+
+	if ( m_closestCapturePoint == CNEO_Player::VECTOR_INVALID_WAYPOINT )
+	{
+		return false;
+	}
+
+	const float flMyDistToGoalSq = me->GetAbsOrigin().DistToSqr( m_closestCapturePoint );
+
+	CUtlVector< CKnownEntity > knownVector;
+	me->GetVisionInterface()->CollectKnownEntities( &knownVector );
+
+	for ( int i = 0; i < knownVector.Count(); ++i )
+	{
+		CBaseEntity *pKnown = knownVector[i].GetEntity();
+		if ( !pKnown || !pKnown->IsPlayer() || !pKnown->IsAlive() )
+		{
+			continue;
+		}
+
+		if ( pKnown->GetTeamNumber() == me->GetTeamNumber() )
+		{
+			continue;
+		}
+
+		if ( pKnown->GetAbsOrigin().DistToSqr( m_closestCapturePoint ) <= flMyDistToGoalSq )
+		{
+			// A known enemy is at least as close to the cap as we are.
+			return false;
+		}
+	}
+
+	return true;
+}
+
+//---------------------------------------------------------------------------------------------
+bool CNEOBotCtgCarrier::IsCapPotentiallyVisible( const CNEOBot *me ) const
+{
+	if ( !me->IsCarryingGhost() )
+	{
+		return false;
+	}
+
+	if ( m_closestCapturePoint == CNEO_Player::VECTOR_INVALID_WAYPOINT )
+	{
+		return false;
+	}
+
+	const CNavArea *capArea = TheNavMesh->GetNearestNavArea( m_closestCapturePoint );
+	const CNavArea *myArea = me->GetLastKnownArea();
+	if ( !capArea || !myArea )
+	{
+		return false;
+	}
+
+	return capArea->IsPotentiallyVisible( myArea );
+}
+
+//---------------------------------------------------------------------------------------------
+QueryResultType CNEOBotCtgCarrier::ShouldHurry( const INextBot *me ) const
+{
+	const CNEOBot *meBot = static_cast<const CNEOBot *>( me );
+
+	// Within sight of the cap zone, run for it regardless of who is closing in
+	if ( IsCapPotentiallyVisible( meBot ) || HasCleanRunToCap( meBot ) )
+	{
+		return ANSWER_YES;
+	}
+
+	return ANSWER_UNDEFINED;
+}
+
+//---------------------------------------------------------------------------------------------
 ActionResult< CNEOBot > CNEOBotCtgCarrier::OnResume( CNEOBot *me, Action< CNEOBot > *interruptingAction )
 {
 	m_teammates.RemoveAll();
 	CollectPlayers( me, &m_teammates );
 
 	// Re-evaluate nearest cap point on resume (in case we moved significantly while interrupted)
-	m_closestCapturePoint = GetNearestCapPoint( me );
+	m_closestCapturePoint = NEORules()->GetNearestGhostCapPoint( me->GetTeamNumber(), me->GetAbsOrigin() );
 
-	m_repathTimer.Invalidate();
 	UpdateFollowPath( me, m_teammates );
 	return Continue();
 }
@@ -646,6 +659,7 @@ ActionResult< CNEOBot > CNEOBotCtgCarrier::OnResume( CNEOBot *me, Action< CNEOBo
 //---------------------------------------------------------------------------------------------
 EventDesiredResult< CNEOBot > CNEOBotCtgCarrier::OnStuck( CNEOBot *me )
 {
+	m_path.Invalidate();
 	m_teammates.RemoveAll();
 	CollectPlayers( me, &m_teammates );
 	UpdateFollowPath( me, m_teammates );
@@ -661,5 +675,6 @@ EventDesiredResult< CNEOBot > CNEOBotCtgCarrier::OnMoveToSuccess( CNEOBot *me, c
 //---------------------------------------------------------------------------------------------
 EventDesiredResult< CNEOBot > CNEOBotCtgCarrier::OnMoveToFailure( CNEOBot *me, const Path *path, MoveToFailureType reason )
 {
+	m_path.Invalidate();
 	return TryContinue();
 }

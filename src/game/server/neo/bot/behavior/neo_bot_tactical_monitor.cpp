@@ -8,7 +8,9 @@
 
 #include "bot/neo_bot.h"
 #include "bot/neo_bot_manager.h"
+#include "bot/neo_bot_path_reservation.h"
 
+#include "bot/behavior/neo_bot_detpack_trigger.h"
 #include "bot/behavior/neo_bot_tactical_monitor.h"
 #include "bot/behavior/neo_bot_scenario_monitor.h"
 
@@ -16,6 +18,7 @@
 #include "bot/behavior/neo_bot_seek_weapon.h"
 #include "bot/behavior/neo_bot_retreat_to_cover.h"
 #include "bot/behavior/neo_bot_retreat_from_grenade.h"
+#include "bot/behavior/neo_bot_retreat_from_hazard_area.h"
 #include "bot/behavior/neo_bot_ladder_approach.h"
 #include "bot/behavior/neo_bot_ladder_climb.h"
 #include "bot/behavior/neo_bot_path_clear_breakable.h"
@@ -27,6 +30,9 @@
 #include "bot/behavior/nav_entities/neo_bot_nav_ent_move_to.h"
 #include "bot/behavior/nav_entities/neo_bot_nav_ent_wait.h"
 #include "neo/neo_player_shared.h"
+#include "neo_detpack.h"
+#include "weapon_detpack.h"
+#include "weapon_ghost.h"
 #include "nav_mesh.h"
 
 ConVar neo_bot_force_jump( "neo_bot_force_jump", "0", FCVAR_CHEAT, "Force bots to continuously jump" );
@@ -82,76 +88,144 @@ Action< CNEOBot > *CNEOBotTacticalMonitor::InitialContainedAction( CNEOBot *me )
 ActionResult< CNEOBot >	CNEOBotTacticalMonitor::OnStart( CNEOBot *me, Action< CNEOBot > *priorAction )
 {
 	m_pIgnoredWeapons->Reset();
+	m_hazardCheckTimer.Start( 0.5f );
 	return Continue();
 }
 
 
-#ifndef NEO // NEO TODO (Adam) Monitor the remote detpack
 //-----------------------------------------------------------------------------------------
-void CNEOBotTacticalMonitor::MonitorArmedStickyBombs( CNEOBot *me )
+ActionResult< CNEOBot > CNEOBotTacticalMonitor::MonitorArmedDetpack( CNEOBot *me )
 {
-	if ( m_stickyBombCheckTimer.IsElapsed() )
+	if ( !m_detpackCheckTimer.IsElapsed() )
 	{
-		m_stickyBombCheckTimer.Start( RandomFloat( 0.3f, 1.0f ) );
+		return Continue();
+	}
 
-		// are there any enemies on/near my sticky bombs?
-		CWeapon_SLAM *slam = dynamic_cast< CWeapon_SLAM* >( me->Weapon_OwnsThisType( "weapon_slam" ) );
-		if ( slam )
+	CWeaponDetpack *pDetWeapon = assert_cast<CWeaponDetpack*>( me->Weapon_OwnsThisType( "weapon_remotedet" ) );
+	if ( !pDetWeapon || pDetWeapon->m_bRemoteHasBeenTriggered )
+	{
+		// Longer delay assuming that a detpack pickup would be rare
+		// Players usually don't realize they picked up a detpack anyway
+		m_detpackCheckTimer.Start( 10.0f );
+		return Continue();
+	}
+
+	if ( !pDetWeapon->m_bThisDetpackHasBeenThrown )
+	{
+		// Based on GetArmingTime plus need to get away
+		m_detpackCheckTimer.Start( 3.0f );
+		return Continue();
+	}
+	m_detpackCheckTimer.Start( 0.5f );
+
+	CBaseEntity *pDetpackEnt = pDetWeapon->GetDetpackEntity();
+	if ( !pDetpackEnt )
+	{
+		return Continue();
+	}
+
+	const Vector& vecDetpackPos = pDetpackEnt->GetAbsOrigin();
+
+	// Check if I am too close to the detpack
+	if ( me->GetAbsOrigin().DistToSqr( vecDetpackPos ) <= Square( NEO_DETPACK_DAMAGE_RADIUS ) )
+	{
+		return Continue();
+	}
+
+	float flThresholdMultiplier;
+	switch ( me->GetDifficulty() )
+	{
+	case CNEOBot::EASY:
+		flThresholdMultiplier = 1.05f;
+		break;
+	case CNEOBot::NORMAL:
+		flThresholdMultiplier = 0.95f;
+		break;
+	case CNEOBot::HARD:
+		flThresholdMultiplier = 0.85f;
+		break;
+	case CNEOBot::EXPERT:
+		flThresholdMultiplier = 0.75f;
+		break;
+	default:
+		flThresholdMultiplier = 0.95f;
+		break;
+	}
+
+	const float flMaxRadiusSq = Square( NEO_DETPACK_DAMAGE_RADIUS * flThresholdMultiplier );
+	bool bShouldDetonate = false;
+
+	// Check if any known threat or teammate is in range
+	CUtlVector< CKnownEntity > knownVector;
+	me->GetVisionInterface()->CollectKnownEntities( &knownVector );
+	bool bIsTeamplay = NEORules()->IsTeamplay();
+
+	for ( int i = 0; i < knownVector.Count(); ++i )
+	{
+		if ( knownVector[i].IsObsolete() )
 		{
-			const CUtlVector< CBaseEntity* > &satchelVector = slam->GetSatchelVector();
+			continue;
+		}
 
-			if ( satchelVector.Count() > 0 )
+		CBaseEntity *pEntity = knownVector[i].GetEntity();
+		if ( !pEntity )
+		{
+			continue;
+		}
+
+		if ( vecDetpackPos.DistToSqr( knownVector[i].GetLastKnownPosition() ) <= flMaxRadiusSq )
+		{
+			if ( bIsTeamplay && me->InSameTeam( pEntity ) )
 			{
-				CUtlVector< CKnownEntity > knownVector;
-				me->GetVisionInterface()->CollectKnownEntities( &knownVector );
+				// Teammate in blast radius
+				return Continue();
+			}
 
-				for( int p=0; p< satchelVector.Count(); ++p )
+			// Enemy in range.
+			bShouldDetonate = true;
+		}
+	}
+
+	// Check if ghost carrier is in range
+	if ( !bShouldDetonate )
+	{
+		if ( CWeaponGhost *pGhost = NEORules()->m_pGhost )
+		{
+			CBaseCombatCharacter *pGhostOwner = pGhost->GetOwner();
+			if ( pGhostOwner && !me->InSameTeam( pGhostOwner ) )
+			{
+				if ( vecDetpackPos.DistToSqr( pGhostOwner->GetAbsOrigin() ) <= flMaxRadiusSq )
 				{
-					CBaseEntity *satchel = satchelVector[p];
-					if ( !satchel )
-					{
-						continue;
-					}
-
-					for( int k=0; k<knownVector.Count(); ++k )
-					{
-						if ( knownVector[k].IsObsolete() )
-						{
-							continue;
-						}
-
-						if ( knownVector[k].GetEntity()->IsBaseObject() )
-						{
-							// we want to put several stickies on a sentry and det at once
-							continue;
-						}
-
-						if ( satchel->GetTeamNumber() != GetEnemyTeam( knownVector[k].GetEntity()->GetTeamNumber() ) )
-						{
-							// "known" is either a spectator, or on our team
-							continue;
-						}
-
-						const float closeRange = 150.0f;
-						if ( ( knownVector[k].GetLastKnownPosition() - satchel->GetAbsOrigin() ).IsLengthLessThan( closeRange ) )
-						{
-							// they are close - blow it!
-							me->PressFireButton();
-							return;
-						}
-					}
+					bShouldDetonate = true;
 				}
 			}
 		}
 	}
+
+	if ( bShouldDetonate && !CNEOBotDetpackTrigger::IsTeammateInBlast( me, vecDetpackPos, NEO_DETPACK_DAMAGE_RADIUS ) )
+	{
+		return SuspendFor( new CNEOBotDetpackTrigger(), "Triggering detpack!" );
+	}
+
+	return Continue();
 }
 
 
-#endif //NEO
 //-----------------------------------------------------------------------------------------
 void CNEOBotTacticalMonitor::AvoidBumpingFriends( CNEOBot *me )
 {
 	const float avoidRange = 32.0f;
+
+	if ( !NEORules()->IsTeamplay() )
+	{
+		return;
+	}
+
+	// stepping straight away from a teammate can step off a ledge
+	if ( me->IsOnPreciseArea() )
+	{
+		return;
+	}
 
 	CUtlVector< CNEO_Player * > friendVector;
 	CollectPlayers( &friendVector, me->GetTeamNumber(), COLLECT_ONLY_LIVING_PLAYERS );
@@ -186,6 +260,12 @@ void CNEOBotTacticalMonitor::AvoidBumpingFriends( CNEOBot *me )
 		me->ReleaseBackwardButton();
 
 		Vector away = me->GetAbsOrigin() - closestFriend->GetAbsOrigin();
+		if ( away.AsVector2D().IsZero() )
+		{
+			// stacked on the same spot (e.g. an overflowed spawn point): "away" has no direction, so pick one at random
+			const QAngle randomYaw( 0.0f, RandomFloat( 0.0f, 360.0f ), 0.0f );
+			AngleVectors( randomYaw, &away );
+		}
 
 		me->GetLocomotionInterface()->Approach( me->GetLocomotionInterface()->GetFeet() + away );
 	}
@@ -238,6 +318,139 @@ ActionResult< CNEOBot > CNEOBotTacticalMonitor::WatchForLadders( CNEOBot *me )
 
 
 //-----------------------------------------------------------------------------------------
+// A bot in a hurry does not retreat from the tank, so it cloaks in the tank's line of fire and keeps going:
+// the tank's motion vision ignores cloaked players under 180 u/s
+void CNEOBotTacticalMonitor::CloakPastNpcTurret( CNEOBot *me )
+{
+	if ( me->m_hCommandingPlayer.Get() )
+	{
+		return;
+	}
+
+	CNavArea *myArea = me->GetLastKnownArea();
+	if ( !myArea || !CNEOBotPathReservations()->IsAreaNpcTurretHazard( myArea->GetID(), me ) )
+	{
+		return;
+	}
+
+	me->EnableCloak( 3.0f );
+
+	// An Assault stays under that speed unless it sprints, while a Recon is over it anyway and keeps its pace
+	if ( me->IsCloakEnabled() && ( me->GetClass() == NEO_CLASS_ASSAULT ) )
+	{
+		// the child behaviors moved first this update, so this cancels their run press
+		me->ReleaseRunButton();
+	}
+}
+
+//-----------------------------------------------------------------------------------------
+// How often a bot looks for a deployed detpack it can see
+static constexpr float ENEMY_DETPACK_CHECK_INTERVAL = 0.5f;
+// A detpack is small: a bot notices one only within this range
+static constexpr float DETPACK_NOTICE_RANGE = 1000.0f;
+
+//-----------------------------------------------------------------------------------------
+// Whether I know the plan behind a detpack: my own, or a teammate's, who would have told me
+static bool IsFriendlyDetpack( const CNEOBot *me, CBaseEntity *pDetpack )
+{
+	const CBaseEntity *pOwner = static_cast< CBaseGrenade* >( pDetpack )->GetThrower();
+	if ( !pOwner )
+	{
+		return false;
+	}
+
+	if ( pOwner == me )
+	{
+		return true;
+	}
+
+	return NEORules()->IsTeamplay() && ( pOwner->GetTeamNumber() == me->GetTeamNumber() );
+}
+
+//-----------------------------------------------------------------------------------------
+// When I see a detpack that is not my team's, mark its blast radius as deadly for my team
+void CNEOBotTacticalMonitor::MonitorEnemyDetpack( CNEOBot *me )
+{
+	if ( !m_enemyDetpackTimer.IsElapsed() )
+	{
+		return;
+	}
+
+	m_enemyDetpackTimer.Start( ENEMY_DETPACK_CHECK_INTERVAL );
+
+	// one entity search every half second, shared by every bot, while no detpack is deployed
+	const CUtlVector< DeployedDetpack_t > &detpacks = CNEOBotPathReservations()->GetDeployedDetpacks();
+	if ( detpacks.Count() == 0 )
+	{
+		return;
+	}
+
+	const int iTeam = me->GetTeamNumber();
+	const CNavArea *myArea = me->GetLastKnownArea();
+	for ( int i = 0; i < detpacks.Count(); ++i )
+	{
+		CBaseEntity *pDetpack = detpacks[i].hDetpack.Get();
+		if ( !pDetpack || IsFriendlyDetpack( me, pDetpack ) )
+		{
+			continue;
+		}
+
+		if ( CNEOBotPathReservations()->IsDetpackMarkFresh( pDetpack, iTeam ) )
+		{
+			continue;
+		}
+
+		if ( me->GetAbsOrigin().DistToSqr( pDetpack->GetAbsOrigin() ) > Square( DETPACK_NOTICE_RANGE ) )
+		{
+			continue;
+		}
+
+		// the nav visibility lists rule out most detpacks before any trace
+		if ( myArea && detpacks[i].pArea && !myArea->IsPotentiallyVisible( detpacks[i].pArea ) )
+		{
+			continue;
+		}
+
+		if ( me->GetVisionInterface()->IsAbleToSee( pDetpack, IVision::USE_FOV ) )
+		{
+			CNEOBotPathReservations()->MarkDetpackBlast( pDetpack, iTeam );
+		}
+	}
+
+	RepathAroundNewDetpackMark( me );
+}
+
+//-----------------------------------------------------------------------------------------
+// A path computed before my team marked a detpack may run through its blast radius: drop it so my behavior re-paths
+void CNEOBotTacticalMonitor::RepathAroundNewDetpackMark( CNEOBot *me )
+{
+	const int iTeam = me->GetTeamNumber();
+	const float flMarkTime = CNEOBotPathReservations()->GetLastDetpackMarkTime( iTeam );
+	const PathFollower *path = me->GetCurrentPath();
+	if ( ( flMarkTime < 0.0f ) || !path || !path->IsValid() )
+	{
+		return;
+	}
+
+	const float flPathBuiltTime = gpGlobals->curtime - path->GetAge();
+	if ( flPathBuiltTime >= flMarkTime )
+	{
+		return;
+	}
+
+	for ( const Path::Segment *seg = path->GetCurrentGoal(); seg; seg = path->NextSegment( seg ) )
+	{
+		if ( seg->area && CNEOBotPathReservations()->IsAreaDetpackHazard( seg->area->GetID(), iTeam ) )
+		{
+			// the follower is owned by the active behavior, which recomputes an invalid path on its next update
+			const_cast< PathFollower* >( path )->Invalidate();
+			return;
+		}
+	}
+}
+
+
+//-----------------------------------------------------------------------------------------
 ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float interval )
 {
 	if ( neo_bot_force_jump.GetBool() )
@@ -262,41 +475,70 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		return result;
 	}
 
-	// check if we need to get to cover
-	QueryResultType shouldRetreat = holdingZone ? ANSWER_NO : me->GetIntentionInterface()->ShouldRetreat( me );
-
-	if ( shouldRetreat == ANSWER_YES )
-	{
-		return SuspendFor( new CNEOBotRetreatToCover, "Backing off" );
-	}
-	else if ( shouldRetreat != ANSWER_NO )
-	{
-		// retreat if we need to do a full reload
-		if ( me->IsDifficulty( CNEOBot::HARD ) || me->IsDifficulty( CNEOBot::EXPERT ) )
-		{
-			CNEOBaseCombatWeapon *weapon = (CNEOBaseCombatWeapon*) me->GetActiveWeapon();
-			if ( weapon && weapon->GetPrimaryAmmoCount() > 0 && me->IsBarrageAndReloadWeapon(weapon))
-			{
-				if ( weapon->Clip1() <= 1 )
-				{
-					return SuspendFor( new CNEOBotRetreatToCover, "Moving to cover to reload" );
-				}
-			}
-		}
-	}
-
 	if ( CBaseEntity *breakable = CNEOBotPathClearBreakable::GetBreakableInPath( me ) )
 	{
 		return SuspendFor( new CNEOBotPathClearBreakable( breakable ), "Clearing breakable in path" );
 	}
 
-	if ( !holdingZone )
+	// before the hazard check below, so a bot reacts to a new mark on this update even when hurrying
+	MonitorEnemyDetpack( me );
+
+	const bool bInAHurry = ( me->GetIntentionInterface()->ShouldHurry( me ) == ANSWER_YES );
+
+	if ( !bInAHurry )
 	{
-		ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
-		if ( scavengeResult.IsRequestingChange() )
+		// check if we need to get to cover,
+		// but not from the ghost carrier, since RetreatToCover would end at once and the next check would start it again
+		const CKnownEntity *threat = me->GetVisionInterface()->GetPrimaryKnownThreat( true );
+		QueryResultType shouldRetreat = (holdingZone || IsThreatGhostCarrier( threat )) ? ANSWER_NO : me->GetIntentionInterface()->ShouldRetreat( me );
+
+		if ( shouldRetreat == ANSWER_YES )
 		{
-			return scavengeResult;
+			return SuspendFor( new CNEOBotRetreatToCover, "Backing off" );
 		}
+		else if ( shouldRetreat != ANSWER_NO )
+		{
+			// retreat if we need to do a full reload
+			if ( me->IsDifficulty( CNEOBot::HARD ) || me->IsDifficulty( CNEOBot::EXPERT ) )
+			{
+				CNEOBaseCombatWeapon *weapon = (CNEOBaseCombatWeapon*) me->GetActiveWeapon();
+				if ( weapon && weapon->GetPrimaryAmmoCount() > 0 && me->IsBarrageAndReloadWeapon(weapon))
+				{
+					if ( weapon->Clip1() <= 1 )
+					{
+						return SuspendFor( new CNEOBotRetreatToCover, "Moving to cover to reload" );
+					}
+				}
+			}
+		}
+
+		// Don't want to interfere with human squad leader's control just to ignore hazards
+		// Might be annoying if bots ignored following or waypoints (e.g. smoke sightlines avoidance)
+		if ( !holdingZone && !me->m_hCommandingPlayer.Get() && m_hazardCheckTimer.IsElapsed() )
+		{
+			m_hazardCheckTimer.Start( 0.5f );
+			CNavArea *myArea = me->GetLastKnownArea();
+			if ( myArea )
+			{
+				if ( CNEOBotPathReservations()->IsAreaHazardous( myArea->GetID(), me ) )
+				{
+					return SuspendFor( new CNEOBotRetreatFromHazardArea( ), "Avoiding hazard area" );
+				}
+			}
+		}
+
+		if ( !holdingZone )
+		{
+			ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
+			if ( scavengeResult.IsRequestingChange() )
+			{
+				return scavengeResult;
+			}
+		}
+	}
+	else
+	{
+		CloakPastNpcTurret( me );
 	}
 
 #if 0 // NEO TODO (Adam) search for dropped weapons to resupply ammunition
@@ -317,10 +559,11 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 	}
 #endif
 
-#if 0 // NEO TODO (Adam) detonate remote detpacks
-	// detonate sticky bomb traps when victims are near
-	MonitorArmedStickyBombs( me );
-#endif
+	ActionResult< CNEOBot > detpackResult = MonitorArmedDetpack( me );
+	if ( detpackResult.IsRequestingChange() )
+	{
+		return detpackResult;
+	}
 
 	if ( !holdingZone && !(me->m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_USE)) )
 	{

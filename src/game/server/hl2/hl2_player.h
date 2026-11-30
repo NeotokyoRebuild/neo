@@ -184,6 +184,7 @@ public:
 	virtual void InitSprinting( void );
 	virtual bool CanSprint( void );
 	virtual void EnableSprint( bool bEnable);
+	inline bool IsSprinting() const { return m_fIsSprinting; }
 #else
 	void StartAutoSprint( void );
 	void StartSprinting( void );
@@ -191,8 +192,8 @@ public:
 	void InitSprinting( void );
 	bool CanSprint( void );
 	void EnableSprint( bool bEnable);
-#endif
 	bool IsSprinting(void) { return m_fIsSprinting; }
+#endif
 
 
 	bool CanZoom( CBaseEntity *pRequester );
@@ -206,11 +207,12 @@ public:
 #ifdef NEO
 	virtual void StartWalking( void );
 	virtual void StopWalking( void );
+	inline bool IsWalking() const { return m_fIsWalking; }
 #else
 	void StartWalking( void );
 	void StopWalking( void );
-#endif
 	bool IsWalking( void ) { return m_fIsWalking; }
+#endif
 
 	// Aiming heuristics accessors
 	virtual float		GetIdleTime( void ) const { return ( m_flIdleTime - m_flMoveTime ); }
@@ -338,7 +340,13 @@ private:
 	Class_T				m_nControlClass;			// Class when player is controlling another entity
 	// This player's HL2 specific data that should only be replicated to 
 	//  the player and not to other players.
+#ifdef NEO
+public:
+#endif
 	CNetworkVarEmbedded( CHL2PlayerLocalData, m_HL2Local );
+#ifdef NEO
+private:
+#endif
 
 	bool				m_bSprintEnabled;		// Used to disable sprint temporarily
 	bool				m_bIsAutoSprinting;		// A proxy for holding down the sprint key.

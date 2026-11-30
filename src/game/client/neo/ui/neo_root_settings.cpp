@@ -12,9 +12,11 @@
 #include <vgui_controls/Controls.h>
 #include <vgui/ISurface.h>
 #include "vgui/ISystem.h"
+#include "view.h"
 #include "voice_status.h"
 
 #include "neo_ui.h"
+#include "neo_ui_fpsslider.h"
 #include "neo_root.h"
 #include "neo/ui/neo_utils.h"
 #include "neo_theme.h"
@@ -657,12 +659,13 @@ void NeoSettingsRestore(NeoSettings *ns, const NeoSettings::Keys::Flags flagsKey
 		}
 		pVideo->iFilteringMode = filterIdx;
 		pVideo->bVSync = cvr->mat_vsync.GetBool();
+		pVideo->iFpsMax = cvr->fps_max.GetInt();
 		pVideo->bMotionBlur = cvr->mat_motion_blur_enabled.GetBool();
 		pVideo->iHDR = cvr->mat_hdr_level.GetInt();
 		pVideo->flGamma = cvr->mat_monitorgamma.GetFloat();
 		pVideo->iFov = cvr->neo_fov.GetInt();
 		pVideo->iViewmodelFov = cvr->neo_viewmodel_fov_offset.GetInt();
-		pVideo->bSoftwareCursor = cvr->cl_software_cursor.GetBool();
+		pVideo->iSoftwareCursor = cvr->cl_software_cursor.GetInt();
 	}
 	{
 		NeoSettings::Crosshair *pCrosshair = &ns->crosshair;
@@ -687,6 +690,7 @@ void NeoSettingsRestore(NeoSettings *ns, const NeoSettings::Keys::Flags flagsKey
 		pHUD->bShowPos = cvr->cl_showpos.GetBool();
 		pHUD->iShowFps = cvr->cl_showfps.GetInt();
 		pHUD->bEnableRangeFinder = cvr->cl_neo_hud_rangefinder_enabled.GetBool();
+		pHUD->bEnableWalkIndicator = cvr->cl_neo_hud_walkindicator_enabled.GetBool();
 		pHUD->iExtendedKillfeed = cvr->cl_neo_hud_extended_killfeed.GetInt();
 		pHUD->iScoreboardPadding = cvr->cl_neo_hud_scoreboard_padding.GetInt();
 		pHUD->bShowHudContextHints = cvr->cl_neo_hud_context_hint_enabled.GetBool();
@@ -928,21 +932,29 @@ void NeoSettingsSave(const NeoSettings *ns)
 		};
 		cvr->mat_forceaniso.SetValue(ANISO_MAP[pVideo->iFilteringMode]);
 		cvr->mat_vsync.SetValue(pVideo->bVSync);
+		cvr->fps_max.SetValue(pVideo->iFpsMax);
 		cvr->mat_motion_blur_enabled.SetValue(pVideo->bMotionBlur);
 		cvr->mat_hdr_level.SetValue(pVideo->iHDR);
 		cvr->mat_monitorgamma.SetValue(pVideo->flGamma);
 		cvr->neo_fov.SetValue(pVideo->iFov);
 		cvr->neo_viewmodel_fov_offset.SetValue(pVideo->iViewmodelFov);
-		cvr->cl_software_cursor.SetValue(pVideo->bSoftwareCursor);
+		cvr->cl_software_cursor.SetValue(pVideo->iSoftwareCursor);
 	}
 	{
 		const NeoSettings::Crosshair *pCrosshair = &ns->crosshair;
 		char szSequence[NEO_XHAIR_SEQMAX];
 		ExportCrosshair(const_cast<CrosshairInfo *>(&pCrosshair->info), szSequence);
+		const bool bCrosshairChanged = V_strcmp(szSequence, cvr->cl_neo_crosshair.GetString()) != 0;
 		cvr->cl_neo_crosshair.SetValue(szSequence);
 		cvr->cl_neo_crosshair_network.SetValue(pCrosshair->bNetworkCrosshair);
 		cvr->cl_neo_crosshair_scope_inaccuracy.SetValue(pCrosshair->bInaccuracyInScope);
 		cvr->cl_neo_crosshair_friendly_fire_warning.SetValue(pCrosshair->bFriendlyFireWarning);
+
+		// Only a changed crosshair re-enables it, so an unrelated Accept keeps a deliberate "crosshair 0"
+		if (bCrosshairChanged)
+		{
+			cvr->crosshair.SetValue(true);
+		}
 	}
 	{
 		const NeoSettings::HUD *pHUD = &ns->hud;
@@ -954,6 +966,7 @@ void NeoSettingsSave(const NeoSettings *ns)
 		cvr->cl_showpos.SetValue(pHUD->bShowPos);
 		cvr->cl_showfps.SetValue(pHUD->iShowFps);
 		cvr->cl_neo_hud_rangefinder_enabled.SetValue(pHUD->bEnableRangeFinder);
+		cvr->cl_neo_hud_walkindicator_enabled.SetValue(pHUD->bEnableWalkIndicator);
 		cvr->cl_neo_hud_extended_killfeed.SetValue(pHUD->iExtendedKillfeed);
 		cvr->cl_neo_hud_scoreboard_padding.SetValue(pHUD->iScoreboardPadding);
 		cvr->cl_neo_hud_context_hint_enabled.SetValue(pHUD->bShowHudContextHints);
@@ -1349,11 +1362,16 @@ void NeoSettings_Video(NeoSettings *ns)
 	NeoUI::RingBox(L"Resolution", const_cast<const wchar_t **>(pVideo->p2WszVmDispList), pVideo->iVMListSize, &pVideo->iResolution);
 	NeoUI::RingBox(L"Window", WINDOW_MODE, WINDOWMODE__TOTAL, &pVideo->iWindow);
 	NeoUI::RingBoxBool(L"V-Sync", &pVideo->bVSync);
+	NeoUI::SliderFpsMax(L"Max FPS", &pVideo->iFpsMax);
 	NeoUI::RingBox(L"Core Rendering", QUEUE_MODE, ARRAYSIZE(QUEUE_MODE), &pVideo->iCoreRendering);
 	NeoUI::Slider(L"Gamma", &pVideo->flGamma, 1.6, 2.6, 2, 0.1f);
 	NeoUI::SliderInt(L"FOV", &pVideo->iFov, MIN_FOV, MAX_FOV);
 	NeoUI::SliderInt(L"Viewmodel FOV Offset", &pVideo->iViewmodelFov, -20, 40);
-	NeoUI::RingBoxBool(L"Software Cursor", &pVideo->bSoftwareCursor);
+#ifndef LINUX // disabled on Linux for now, see bug #2114
+	NeoUI::RingBoxFlag(L"Force software cursor", ESoftwareCursor::EnabledForWindows, &pVideo->iSoftwareCursor);
+	// workaround for Windows bug #1705
+	NeoUI::RingBoxFlag(L"Never auto-enable software cursor", ESoftwareCursor::EnabledForWindowsInvertedMouseOnly, &pVideo->iSoftwareCursor, RINGBOX_BOOL_LABELS_REVERSE);
+#endif
 
 	NeoUI::Divider(L"VISUALS");
 	NeoUI::RingBox(L"Model detail", QUALITY_LABELS, 3, &pVideo->iModelDetail);
@@ -1674,10 +1692,11 @@ void NeoSettings_HUD(NeoSettings *ns)
 	NeoUI::RingBoxBool(L"Show position", &pHud->bShowPos);
 	NeoUI::RingBox(L"Show FPS", SHOWFPS_LABELS, ARRAYSIZE(SHOWFPS_LABELS), &pHud->iShowFps);
 	NeoUI::RingBoxBool(L"Show rangefinder", &pHud->bEnableRangeFinder);
+	NeoUI::RingBoxBool(L"Show walk indicator", &pHud->bEnableWalkIndicator);
 	NeoUI::RingBox(L"Extended killfeed", EXT_KILLFEED_LABELS, ARRAYSIZE(EXT_KILLFEED_LABELS), &pHud->iExtendedKillfeed);
 	NeoUI::RingBox(L"Scoreboard padding", NEOSCOREBOARDPADDING_LABELS, NEOSCOREBOARDPADDING__TOTAL, &pHud->iScoreboardPadding);
 
-	NeoUI::Divider(L"Contextual hints");
+	NeoUI::Divider(L"CONTEXTUAL HINTS");
 	NeoUI::RingBoxBool(L"Show HUD contextual hints", &pHud->bShowHudContextHints);
 	if (pHud->bShowHudContextHints)
 	{

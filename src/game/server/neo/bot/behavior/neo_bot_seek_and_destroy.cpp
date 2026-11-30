@@ -6,11 +6,12 @@
 #include "bot/behavior/neo_bot_attack.h"
 #include "bot/behavior/neo_bot_seek_and_destroy.h"
 #include "bot/behavior/neo_bot_ctg_seek.h"
+#include "bot/behavior/neo_bot_ctg_enemy.h"
 #include "bot/behavior/neo_bot_jgr_seek.h"
 #include "bot/behavior/neo_bot_koth_seek.h"
+#include "bot/neo_bot_memory_sound_combat.h"
 #include "bot/neo_bot_path_compute.h"
 #include "nav_mesh.h"
-#include "soundent.h"
 
 extern ConVar neo_bot_path_lookahead_range;
 extern ConVar neo_bot_offense_must_push_time;
@@ -19,105 +20,139 @@ extern ConVar neo_bot_defense_must_defend_time;
 ConVar neo_bot_debug_seek_and_destroy( "neo_bot_debug_seek_and_destroy", "0", FCVAR_CHEAT );
 ConVar neo_bot_disable_seek_and_destroy( "neo_bot_disable_seek_and_destroy", "0", FCVAR_CHEAT );
 
+ConVar sv_neo_bot_seek_and_destroy_combat_sound_commit_time( "sv_neo_bot_seek_and_destroy_combat_sound_commit_time", "3.0", FCVAR_CHEAT,
+	"Having picked a combat sound, travel to it for this long instead of re-picking.", true, 0, false, 0 );
+ConVar sv_neo_bot_seek_and_destroy_combat_sound_detour_ratio( "sv_neo_bot_seek_and_destroy_combat_sound_detour_ratio", "1.5", FCVAR_CHEAT,
+	"When racing for an objective, divert only if going via the combat sound costs at most this multiple of direct distance.", true, 0, false, 0 );
+ConVar sv_neo_bot_seek_and_destroy_combat_sound_arrive_range( "sv_neo_bot_seek_and_destroy_combat_sound_arrive_range", "200.0", FCVAR_CHEAT,
+	"Combat sound close enough to count as investigated.", true, 0, false, 0 );
+ConVar sv_neo_bot_seek_and_destroy_roam_goal_tries( "sv_neo_bot_seek_and_destroy_roam_goal_tries", "10", FCVAR_CHEAT,
+	"Random roam goals to try before settling on one the bot can already see.", true, 1, false, 0 );
+
 
 //---------------------------------------------------------------------------------------------
-CSound* CNEOBotSeekAndDestroy::SearchGunfireSounds(CNEOBot* me, const Vector* currentGoalPos)
+// Is the bot inside the potentially-audible set of a sound at vSoundPos?
+static bool BotInSoundPAS( CNEOBot *me, const Vector &vSoundPos )
 {
-	CSound* pClosestSound = nullptr;
-	float flClosestDistSqr = FLT_MAX;
-	const Vector& vecMyOrigin = me->GetAbsOrigin();
-
-	float flGoalDistSqr = FLT_MAX;
-	if (currentGoalPos && *currentGoalPos != vec3_invalid)
+	CPASFilter filter( vSoundPos );
+	for ( int i = 0; i < filter.GetRecipientCount(); ++i )
 	{
-		flGoalDistSqr = vecMyOrigin.DistToSqr(*currentGoalPos);
+		if ( filter.GetRecipientIndex( i ) == me->entindex() )
+		{
+			return true;
+		}
 	}
 
-	CSound* pSound = nullptr;
-	for (int iSound = CSoundEnt::ActiveList(); iSound != SOUNDLIST_EMPTY; iSound = pSound->NextSound())
+	return false;
+}
+
+
+//---------------------------------------------------------------------------------------------
+// Returns true if m_path now leads to a combat sound the bot heard
+bool CNEOBotSeekAndDestroy::TryPathToCombatSound( CNEOBot *me )
+{
+	if ( !m_bListenForCombatSounds )
 	{
-		pSound = CSoundEnt::SoundPointerForIndex(iSound);
-		if (!pSound)
+		return false;
+	}
+
+	const float flArriveRange = sv_neo_bot_seek_and_destroy_combat_sound_arrive_range.GetFloat();
+	const float flArriveSqr = flArriveRange * flArriveRange;
+	const Vector vGoalBefore = m_vGoalPos;
+
+	// Stick with the sound already picked until arrival or the commit time runs out
+	const bool bCommitted = m_combatSoundCommitTimer.HasStarted() && !m_combatSoundCommitTimer.IsElapsed()
+		&& me->GetAbsOrigin().DistToSqr( m_vCombatSoundSpot ) > flArriveSqr;
+
+	if ( bCommitted && m_path.IsValid() && m_vGoalPos == m_vCombatSoundSpot )
+	{
+		return false;
+	}
+
+	if ( !bCommitted )
+	{
+		if ( m_soundSearchTimer.HasStarted() && !m_soundSearchTimer.IsElapsed() )
 		{
-			break;
+			return false;
+		}
+		m_soundSearchTimer.Start( 0.25f );
+
+		Vector vFight;
+		if ( !NEOMemorySoundCombat::FindNearestFight( me->GetAbsOrigin(), me->GetTeamNumber(), me->entindex(), vFight )
+			|| !BotInSoundPAS( me, vFight )
+			|| me->GetAbsOrigin().DistToSqr( vFight ) <= flArriveSqr )
+		{
+			return false; // no fight, out of PAS, or already there
 		}
 
-		if (!(pSound->SoundType() & SOUND_COMBAT))
+		if ( vGoalBefore != vec3_origin )
 		{
-			continue;
-		}
-
-		CBaseEntity *pOwner = pSound->m_hOwner.Get();
-
-		// Ignore non-player sounds and sounds we were responsible for
-		if (!pOwner || !pOwner->IsPlayer() || pOwner == me)
-		{
-			continue;
-		}
-
-		// NEO Jank: prevent bots from crowding teammates in teamplay
-		if (NEORules()->IsTeamplay() && me->InSameTeam(pOwner))
-		{
-			continue;
-		}
-
-		// Search for the closest gunfire sounds
-		float distSqr = vecMyOrigin.DistToSqr(pSound->GetSoundOrigin());
-
-		// Only consider sounds that are closer than the current goal
-		if (distSqr >= flGoalDistSqr)
-		{
-			continue;
-		}
-
-		if (distSqr >= flClosestDistSqr)
-		{
-			continue;
-		}
-
-		bool bInPAS = false;
-		CPASFilter filter(pSound->GetSoundOrigin());
-		for (int i = 0; i < filter.GetRecipientCount(); ++i)
-		{
-			if (filter.GetRecipientIndex(i) == me->entindex())
+			// Already heading there
+			if ( vGoalBefore.DistToSqr( vFight ) <= flArriveSqr )
 			{
-				bInPAS = true;
-				break;
+				return false;
+			}
+
+			// An objective runner only takes the detour if the sound is roughly on the way
+			if ( IsSeekGoalAnObjective() )
+			{
+				const float flDirect = me->GetAbsOrigin().DistTo( vGoalBefore );
+				const float flVia = me->GetAbsOrigin().DistTo( vFight ) + vFight.DistTo( vGoalBefore );
+				if ( flVia > flDirect * sv_neo_bot_seek_and_destroy_combat_sound_detour_ratio.GetFloat() )
+				{
+					return false;
+				}
 			}
 		}
 
-		if (!bInPAS)
-		{
-			continue;
-		}
-
-		flClosestDistSqr = distSqr;
-		pClosestSound = pSound;
+		m_vCombatSoundSpot = vFight;
+		m_combatSoundCommitTimer.Start( sv_neo_bot_seek_and_destroy_combat_sound_commit_time.GetFloat() );
 	}
 
-	return pClosestSound;
+	if ( TryPathToRoamGoal( me, m_vCombatSoundSpot ) )
+	{
+		m_vGoalPos = m_vCombatSoundSpot;
+		m_bGoingToTargetEntity = false;
+		return true;
+	}
+
+	// NEO Jank: the combat sound is unreachable, so give up on it and stop listening for a few seconds
+	m_combatSoundCommitTimer.Invalidate();
+	m_soundSearchTimer.Start( 3.0f );
+
+	if ( vGoalBefore != vec3_origin )
+	{
+		m_vGoalPos = vGoalBefore;
+		CNEOBotPathCompute( me, m_path, m_vGoalPos, DEFAULT_ROUTE );
+	}
+
+	return false;
 }
+
 
 //---------------------------------------------------------------------------------------------
-const Vector& CNEOBotSeekAndDestroy::SearchGunfireLocation(CNEOBot* me, const Vector* currentGoalPos)
+// Roam goals are picked at random, so skip one that no route reaches instead of walking at it. A refused
+// attempt stays in m_path: the wander loop's last resort keeps it.
+bool CNEOBotSeekAndDestroy::TryPathToRoamGoal( CNEOBot *me, const Vector &vGoal )
 {
-	CSound* pBestSound = SearchGunfireSounds(me, currentGoalPos);
-	if (pBestSound)
+	return CNEOBotPathCompute( me, m_path, vGoal, DEFAULT_ROUTE ) && CNEOBotPathReachesGoal( m_path );
+}
+
+
+//---------------------------------------------------------------------------------------------
+// A place the bot can already see is not worth the walk, so pick an area outside of PVS
+static bool IsRoamGoalInView( CNEOBot *me, const Vector &vGoal )
+{
+	const CNavArea *pMyArea = me->GetLastKnownArea();
+	if ( !pMyArea )
 	{
-		if (currentGoalPos && *currentGoalPos != vec3_invalid)
-		{
-			// Only change goal if recent gunfire is radically different than where I was going
-			constexpr float flThresholdSqr = 200.0f * 200.0f;
-			if (currentGoalPos->DistToSqr(pBestSound->GetSoundOrigin()) <= flThresholdSqr)
-			{
-				return vec3_invalid;
-			}
-		}
-		return pBestSound->GetSoundOrigin();
+		return false;
 	}
 
-	return vec3_invalid;
+	const CNavArea *pGoalArea = TheNavMesh->GetNearestNavArea( vGoal );
+	return pGoalArea && pMyArea->IsPotentiallyVisible( pGoalArea );
 }
+
 
 //---------------------------------------------------------------------------------------------
 CNEOBotSeekAndDestroy::CNEOBotSeekAndDestroy( float duration )
@@ -157,18 +192,50 @@ ActionResult< CNEOBot >	CNEOBotSeekAndDestroy::Update( CNEOBot *me, float interv
 	if (NEORules()->GetGameType() == NEO_GAME_TYPE_KOTH && !neo_bot_disable_seek_and_destroy.GetBool())
 		return SuspendFor(new CNEOBotKothSeek, "Seeking the KOTH objective");
 
-	ActionResult< CNEOBot > result = UpdateCommon( me, interval );
-	if ( result.IsRequestingChange() || result.IsDone() )
-		return result;
-
-	// Check for Game Type Specific behaviors and suspend for them
-	if (NEORules()->GetGameType() == NEO_GAME_TYPE_CTG)
-	{
-		return SuspendFor( new CNEOBotCtgSeek, "Switching to Ghost-related Seek and Destroy" );
-	}
-	else if (NEORules()->GetGameType() == NEO_GAME_TYPE_JGR)
+	// Bots respawn mid-round in JGR, so the switch cannot wait for the pre-round freeze
+	if ( NEORules()->GetGameType() == NEO_GAME_TYPE_JGR )
 	{
 		return SuspendFor( new CNEOBotJgrSeek, "Switching to Juggernaut-related Seek and Destroy" );
+	}
+
+	// Check for Game Type Specific behaviors and suspend for them
+	if ( NEORules()->GetRemainingPreRoundFreezeTime( true ) > 0.0f )
+	{
+		if ( IsGhostGameType() )
+		{
+			// Only switch to CTG behavior if there are available capture zones this round
+			const Vector vecCapPoint = NEORules()->GetNearestGhostCapPoint( me->GetTeamNumber(), me->GetAbsOrigin() );
+			if ( vecCapPoint != CNEO_Player::VECTOR_INVALID_WAYPOINT )
+			{
+				return SuspendFor( new CNEOBotCtgSeek, "Switching to Ghost-related Seek and Destroy" );
+			}
+
+		}
+
+		return Continue();
+	}
+
+	if ( IsGhostGameType() )
+	{
+		// Check if enemy has the ghost
+		if (NEORules()->GhostExists())
+		{
+			int iGhosterPlayer = NEORules()->GetGhosterPlayer();
+			if (iGhosterPlayer > 0 && iGhosterPlayer <= gpGlobals->maxClients)
+			{
+				CNEO_Player* pGhostCarrier = ToNEOPlayer(UTIL_PlayerByIndex(iGhosterPlayer));
+				if (pGhostCarrier && pGhostCarrier != me && pGhostCarrier->GetTeamNumber() != me->GetTeamNumber())
+				{
+					return SuspendFor(new CNEOBotCtgEnemy, "Stopping the ghost carrier!");
+				}
+			}
+		}
+	}
+
+	ActionResult< CNEOBot > result = UpdateCommon( me, interval );
+	if ( result.IsRequestingChange() || result.IsDone() )
+	{
+		return result;
 	}
 
 	return Continue();
@@ -305,30 +372,26 @@ ActionResult< CNEOBot > CNEOBotSeekAndDestroy::UpdateCommon( CNEOBot *me, float 
 
 	if ( !m_path.IsValid() )
 	{
-		m_repathTimer.Start( 45.0f );
-
-		RecomputeSeekPath( me );
-	}
-	else if ( m_bInvestigateGunfire && (!m_soundSearchTimer.HasStarted() || m_soundSearchTimer.IsElapsed()) )
-	{
-		m_soundSearchTimer.Start( 0.25f );
-
-		const Vector& vGunfireLocation = SearchGunfireLocation(me, &m_vGoalPos);
-		if (vGunfireLocation != vec3_invalid)
+		if ( !m_repathFailTimer.HasStarted() || m_repathFailTimer.IsElapsed() )
 		{
-			m_vGoalPos = vGunfireLocation;
-			m_bGoingToTargetEntity = false;
+			m_repathTimer.Start( 45.0f );
 
-			if (CNEOBotPathCompute(me, m_path, m_vGoalPos, DEFAULT_ROUTE))
+			RecomputeSeekPath( me );
+
+			if ( m_path.IsValid() )
 			{
-				m_repathTimer.Start( 45.0f );
+				m_repathFailTimer.Invalidate();
 			}
 			else
 			{
-				// NEO Jank: Sound is unreachable so wait for it clear from the sound list
-				m_soundSearchTimer.Start( 3.0f );
+				m_repathFailTimer.Start( 1.0f );
 			}
 		}
+	}
+	// Listen for combat sounds on the way to wherever we were going
+	else if ( TryPathToCombatSound( me ) )
+	{
+		m_repathTimer.Start( 45.0f );
 	}
 
 	return Continue();
@@ -533,25 +596,10 @@ void CNEOBotSeekAndDestroy::RecomputeSeekPath( CNEOBot *me )
 	}
 #endif
 	
-	// Listen for gunfights
-	if (m_bInvestigateGunfire)
+	// Listen for combat sounds
+	if ( TryPathToCombatSound( me ) )
 	{
-		const Vector& vGunfireLocation = SearchGunfireLocation(me);
-		if (vGunfireLocation != vec3_invalid)
-		{
-			m_vGoalPos = vGunfireLocation;
-			m_bGoingToTargetEntity = false;
-
-			if (CNEOBotPathCompute(me, m_path, m_vGoalPos, DEFAULT_ROUTE) && m_path.IsValid() && m_path.GetResult() == Path::COMPLETE_PATH)
-			{
-				return;
-			}
-			else
-			{
-				// NEO Jank: Sound is unreachable so wait for it clear from the sound list
-				m_soundSearchTimer.Start( 3.0f );
-			}
-		}
+		return;
 	}
 
 	// Fallback and roam random spawn points if we have all weapons.
@@ -563,35 +611,64 @@ void CNEOBotSeekAndDestroy::RecomputeSeekPath( CNEOBot *me )
 		CBaseEntity* pSearch = NULL;
 		while ( ( pSearch = gEntList.FindEntityByClassname( pSearch, "info_player_*", &spawnFilter ) ) != NULL )
 		{
-			if ( pSearch && Q_strcmp(pSearch->GetEntityName().ToCStr(), "info_player_start"))
+			if ( pSearch && !FClassnameIs( pSearch, "info_player_start" ) )
+			{
 				pSpawns.AddToTail( pSearch );
+			}
 		}
 
 		// Don't wander between spawns if there aren't that many.
 		if ( pSpawns.Size() >= 3 )
 		{
-			for ( int i = 0; i < 10; i++ )
+			const int iTries = sv_neo_bot_seek_and_destroy_roam_goal_tries.GetInt();
+			for ( int i = 0; i < iTries; i++ )
 			{
-				m_hTargetEntity = pSpawns[RandomInt( 0, pSpawns.Size() - 1 )];
+				CBaseEntity *pSpawn = pSpawns[RandomInt( 0, pSpawns.Size() - 1 )];
+				const Vector vSpawn = pSpawn->WorldSpaceCenter();
+				if ( IsRoamGoalInView( me, vSpawn ) )
+				{
+					continue;
+				}
+
+				m_hTargetEntity = pSpawn;
 				m_bGoingToTargetEntity = true;
-				m_vGoalPos = m_hTargetEntity->WorldSpaceCenter();
-				if ( CNEOBotPathCompute( me, m_path, m_vGoalPos, DEFAULT_ROUTE ) && m_path.IsValid() && m_path.GetResult() == Path::COMPLETE_PATH )
+				m_vGoalPos = vSpawn;
+				if ( TryPathToRoamGoal( me, m_vGoalPos ) )
+				{
 					return;
+				}
+
+				// An unreachable spawn usually indicates a spawn protected area.
+				// Re-rolling would likely pick other spawn protected areas, so wander instead.
+				break;
 			}
 		}
 	}
 
-	for ( int i = 0; i < 10; i++ )
+	m_hTargetEntity = nullptr;
+	m_bGoingToTargetEntity = false;
+
+	const int iTries = sv_neo_bot_seek_and_destroy_roam_goal_tries.GetInt();
+	for ( int i = 0; i < iTries; i++ )
 	{
 		// No spawns we can get to? Just wander... somewhere!
 
 		Vector vWanderPoint = TheNavAreas[RandomInt( 0, TheNavAreas.Size() - 1 )]->GetCenter();
+
+		// The last try takes any point, so a bot that sees most of a small map still gets a path
+		const bool bLastTry = ( i == iTries - 1 );
+		if ( !bLastTry && IsRoamGoalInView( me, vWanderPoint ) )
+		{
+			continue;
+		}
+
 		m_vGoalPos = vWanderPoint;
-		if ( CNEOBotPathCompute( me, m_path, vWanderPoint, DEFAULT_ROUTE ) )
+		if ( TryPathToRoamGoal( me, vWanderPoint ) )
 			return;
 	}
 
-	m_path.Invalidate();
+	// No wander point has a route either (a pocket, or hazards all round): keep the last one's partial or
+	// straight-line path rather than stand still
 }
 
 

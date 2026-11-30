@@ -20,6 +20,8 @@ extern ConVar weaponstay;
 #include "model_types.h"
 #include "c_neo_player.h"
 #include "in_main.h"
+#include "neo_ads.h"
+#include "neo_predicted_viewmodel.h"
 #else
 #include "items.h"
 #include "neo_gamerules.h"
@@ -41,6 +43,7 @@ BEGIN_NETWORK_TABLE( CNEOBaseCombatWeapon, DT_NEOBaseCombatWeapon )
 	RecvPropFloat(RECVINFO(m_flAccuracyPenalty)),
 	RecvPropInt(RECVINFO(m_nNumShotsFired)),
 	RecvPropBool(RECVINFO(m_bTriggerReset)),
+	RecvPropTime(RECVINFO(m_flReloadReadyTime)),
 	RecvPropInt(RECVINFO(m_spawnflags)),
 #else
 	SendPropTime(SENDINFO(m_flSoonestAttack)),
@@ -48,6 +51,7 @@ BEGIN_NETWORK_TABLE( CNEOBaseCombatWeapon, DT_NEOBaseCombatWeapon )
 	SendPropFloat(SENDINFO(m_flAccuracyPenalty)),
 	SendPropInt(SENDINFO(m_nNumShotsFired)),
 	SendPropBool(SENDINFO(m_bTriggerReset)),
+	SendPropTime(SENDINFO(m_flReloadReadyTime)),
 	SendPropInt(SENDINFO(m_spawnflags)),
 	SendPropExclude("DT_BaseAnimating", "m_nSequence"),
 #endif
@@ -60,6 +64,7 @@ BEGIN_PREDICTION_DATA(CNEOBaseCombatWeapon)
 	DEFINE_PRED_FIELD(m_flAccuracyPenalty, FIELD_FLOAT, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_nNumShotsFired, FIELD_INTEGER, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bTriggerReset, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
+	DEFINE_PRED_FIELD(m_flReloadReadyTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE),
 END_PREDICTION_DATA()
 #endif
 
@@ -72,6 +77,7 @@ BEGIN_DATADESC( CNEOBaseCombatWeapon )
 	DEFINE_FIELD(m_flAccuracyPenalty, FIELD_FLOAT),
 	DEFINE_FIELD(m_nNumShotsFired, FIELD_INTEGER),
 	DEFINE_FIELD(m_bTriggerReset, FIELD_BOOLEAN),
+	DEFINE_FIELD(m_flReloadReadyTime, FIELD_TIME),
 END_DATADESC()
 #endif
 
@@ -350,6 +356,19 @@ void CNEOBaseCombatWeapon::Activate(void)
 #endif
 }
 
+void CNEOBaseCombatWeapon::Detach()
+{
+	BaseClass::Detach();
+
+	RemoveEffects(EF_BONEMERGE | EF_BONEMERGE_FASTCULL);
+	SetParent(nullptr);
+	SetOwnerEntity(nullptr);
+	SetAbsAngles(vec3_angle);
+	SetMoveType(MOVETYPE_VPHYSICS);
+	RemoveSolidFlags(FSOLID_NOT_SOLID);
+	SetCollisionGroup(COLLISION_GROUP_WEAPON);
+}
+
 #ifdef CLIENT_DLL
 void CNEOBaseCombatWeapon::ClientThink()
 {
@@ -403,7 +422,28 @@ void CNEOBaseCombatWeapon::Equip(CBaseCombatCharacter* pOwner)
 
 bool CNEOBaseCombatWeapon::Reload( void )
 {
-	return BaseClass::Reload();
+	const bool bEmptyReload = UsesClipsForAmmo1() && m_iClip1 <= 0 &&
+		SelectWeightedSequence(ACT_VM_RELOAD_EMPTY) != ACTIVITY_NOT_AVAILABLE;
+
+	const bool bReloaded = bEmptyReload
+		? DefaultReload(GetMaxClip1(), GetMaxClip2(), ACT_VM_RELOAD_EMPTY)
+		: BaseClass::Reload();
+	if (!bReloaded)
+	{
+		return false;
+	}
+
+	if (bEmptyReload)
+	{
+		// others see the reload, as for a reload with rounds left
+		ToHL2MPPlayer(GetOwner())->DoAnimationEvent(PLAYERANIMEVENT_RELOAD);
+	}
+
+	// The magazine loads at the gun's last reload click, which the script gives as a time before the reload animation ends;
+	// the animation and the wait to fire still run to the end
+	m_flReloadReadyTime = Max(gpGlobals->curtime, m_flNextPrimaryAttack - GetNEOWpnData().m_flReloadReadyBeforeEnd);
+
+	return true;
 
 #if(0)
 	CBasePlayer *pOwner = ToBasePlayer( GetOwner() );
@@ -439,6 +479,13 @@ bool CNEOBaseCombatWeapon::Reload( void )
 //-----------------------------------------------------------------------------
 void CNEOBaseCombatWeapon::FinishReload(void)
 {
+	// The magazine was already loaded at the reload's ready time
+	if (m_flReloadReadyTime == 0.0f)
+	{
+		return;
+	}
+	m_flReloadReadyTime = 0.0f;
+
 	CBaseCombatCharacter* pOwner = GetOwner();
 
 	if (pOwner)
@@ -484,6 +531,16 @@ bool CNEOBaseCombatWeapon::Deploy(void)
 	{
 		AddEffects(EF_BONEMERGE);
 		m_bTriggerReset = true;
+
+		// An empty weapon draws with its slide held back where the model has that draw,
+		// which carries no activity, so it is picked by name
+		static constexpr const char *VM_SEQ_DRAW_EMPTY = "drawempty";
+		const int iDrawEmpty = (UsesClipsForAmmo1() && m_iClip1 <= 0) ? LookupSequence(VM_SEQ_DRAW_EMPTY) : ACTIVITY_NOT_AVAILABLE;
+		if (iDrawEmpty != ACTIVITY_NOT_AVAILABLE)
+		{
+			SetSequence(iDrawEmpty);
+			SendViewModelAnim(iDrawEmpty);
+		}
 
 #ifdef DEBUG
 		CNEO_Player* pOwner = NULL;
@@ -599,12 +656,33 @@ void CNEOBaseCombatWeapon::ItemBusyFrame(void)
 {
 	BaseClass::ItemBusyFrame();
 	UpdateInaccuracy();
+
+	// The owner stays busy until the reload animation ends, but the magazine loads at the reload's ready time
+	if (m_bInReload && m_flReloadReadyTime > 0.0f && gpGlobals->curtime >= m_flReloadReadyTime)
+	{
+		FinishReload();
+	}
 }
 
 void CNEOBaseCombatWeapon::ItemHolsterFrame(void)
 {
 	BaseClass::ItemHolsterFrame();
 	UpdateInaccuracy();
+}
+
+// Fire stays blocked this long past each frame while a reload end plays out, as for a lowered weapon
+static constexpr float LOWERED_FIRE_HOLD = 0.2f;
+
+// A reload's closing sequence, such as a shotgun pump, plays out before the weapon lowers
+static bool IsReloadEndPlaying(const CBaseCombatWeapon *pWeapon)
+{
+	const Activity activity = pWeapon->GetActivity();
+	if (activity != ACT_SHOTGUN_PUMP && activity != ACT_SHOTGUN_RELOAD_FINISH)
+	{
+		return false;
+	}
+
+	return !pWeapon->IsViewModelSequenceFinished();
 }
 
 // Handles lowering the weapon view model when character is sprinting
@@ -636,6 +714,14 @@ void CNEOBaseCombatWeapon::ProcessAnimationEvents()
 	if (loweredCheck && !m_bInReload &&
 		(pOwner->IsSprinting() || pOwner->GetMoveType() == MOVETYPE_LADDER))
 	{
+		if (IsReloadEndPlaying(this))
+		{
+			// Hold fire as a lowered weapon does, and lower once the sequence ends
+			m_flNextPrimaryAttack = Max(gpGlobals->curtime + LOWERED_FIRE_HOLD, m_flNextPrimaryAttack.Get());
+			m_flNextSecondaryAttack = m_flNextPrimaryAttack;
+			return;
+		}
+
 		m_bLowered = true;
 		next(ACT_VM_IDLE_LOWERED);
 	}
@@ -865,6 +951,8 @@ const Vector &CNEOBaseCombatWeapon::GetBulletSpread(void)
 	return cone;
 }
 
+extern ConVar sv_suppress_viewpunch;
+
 void CNEOBaseCombatWeapon::AddViewKick()
 {
 	auto owner = ToNEOPlayer(GetOwner());
@@ -872,6 +960,13 @@ void CNEOBaseCombatWeapon::AddViewKick()
 	if (!owner)
 	{
 		return;
+	}
+
+	// Reset any existing viewkick so it doesn't accumulate
+	// TODO: Resetting viewpunch here doesn't just affect viewkick, but also aimpunch.
+	// This if-check is a temporary workaround until we can separate the two.
+	if (!sv_suppress_viewpunch.GetBool()) {
+		owner->ViewPunchReset();
 	}
 
 	auto kickInfo = m_weaponHandling.kickInfo;
@@ -917,6 +1012,28 @@ void CNEOBaseCombatWeapon::DryFire()
 #endif
 	SendWeaponAnim(ACT_VM_DRYFIRE);
 	m_flNextPrimaryAttack = gpGlobals->curtime + GetFastestDryRefireTime(); // SequenceDuration();
+}
+
+// An empty weapon idles, raised or lowered, on its empty sequence where the model has one,
+// such as a pistol with its slide held back
+bool CNEOBaseCombatWeapon::SendWeaponAnim(int iActivity)
+{
+	if (iActivity == ACT_VM_IDLE && UsesClipsForAmmo1() && m_iClip1 <= 0 && HasEmptyIdle())
+	{
+		iActivity = ACT_VM_IDLE_EMPTY;
+	}
+	else if (iActivity == ACT_VM_IDLE_LOWERED && UsesClipsForAmmo1() && m_iClip1 <= 0
+		&& SelectWeightedSequence(ACT_VM_IDLE_LOWERED_EMPTY) != ACTIVITY_NOT_AVAILABLE)
+	{
+		iActivity = ACT_VM_IDLE_LOWERED_EMPTY;
+	}
+
+	return BaseClass::SendWeaponAnim(iActivity);
+}
+
+bool CNEOBaseCombatWeapon::HasEmptyIdle()
+{
+	return SelectWeightedSequence(ACT_VM_IDLE_EMPTY) != ACTIVITY_NOT_AVAILABLE;
 }
 
 void CNEOBaseCombatWeapon::PrimaryAttack(void)
@@ -997,8 +1114,6 @@ void CNEOBaseCombatWeapon::PrimaryAttack(void)
 #endif // GAME_DLL
 	}
 
-	SendWeaponAnim(GetPrimaryAttackActivity());
-	SetWeaponIdleTime(gpGlobals->curtime + 2.0);
 	if (IsSemiAuto())
 	{
 		m_bTriggerReset = false;
@@ -1042,6 +1157,22 @@ void CNEOBaseCombatWeapon::PrimaryAttack(void)
 		m_iPrimaryAmmoCount -= info.m_iShots;
 	}
 
+	// the last round's shot locks a pistol's slide back:
+	// the pistols' dry fire sequence is a shot's kick with the slide held back,
+	static constexpr NEO_WEP_BITS_UNDERLYING_TYPE NEO_WEP_SLIDE_LOCK = NEO_WEP_MILSO | NEO_WEP_TACHI;
+	if (UsesClipsForAmmo1() && m_iClip1 <= 0 && (GetNeoWepBits() & NEO_WEP_SLIDE_LOCK))
+	{
+		SendWeaponAnim(ACT_VM_DRYFIRE);
+	}
+	else
+	{
+		SendWeaponAnim(GetPrimaryAttackActivity());
+	}
+
+	// and goes straight on to the empty idle when it ends
+	const bool bEmptyIdleNext = UsesClipsForAmmo1() && m_iClip1 <= 0 && HasEmptyIdle();
+	SetWeaponIdleTime(gpGlobals->curtime + (bEmptyIdleNext ? SequenceDuration() : 2.0));
+
 	info.m_flDistance = MAX_TRACE_LENGTH;
 	info.m_iAmmoType = m_iPrimaryAmmoType;
 	info.m_iTracerFreq = UsesTracers() ? 1 : 0;
@@ -1070,7 +1201,6 @@ void CNEOBaseCombatWeapon::PrimaryAttack(void)
 	);
 
 	//Add our view kick in
-	pOwner->ViewPunchReset();
 	AddViewKick();
 }
 
@@ -1396,5 +1526,42 @@ void CNEOBaseCombatWeapon::Use(CBaseEntity* pActivator, CBaseEntity* pCaller, US
 	}
 
 	// Calling BaseClass::Use will pick the weapon up without waiting for the touch cooldown, don't see anything important there that we need to do that we aren't doing here
+}
+#endif
+
+const char *CNEOBaseCombatWeapon::GetDeathIcon(const CNEOBaseCombatWeapon *pNeoWep,
+		const EDeathIconType eType, bool isGrenade, bool isRemoteDetpack)
+{
+	if (eType == DEATHICONTYPE_IDX && pNeoWep)
+	{
+		isGrenade = pNeoWep->WeaponIndex() == NEO_WIDX_FRAG_GRENADE;
+		isRemoteDetpack = pNeoWep->WeaponIndex() == NEO_WIDX_DETPACK;
+	}
+
+	if (isGrenade)
+	{
+		return "2";
+	}
+	else if (isRemoteDetpack)
+	{
+		return "A";
+	}
+	else if (pNeoWep)
+	{
+		return pNeoWep->GetNEOWpnData().szDeathIcon;
+	}
+	return "";
+}
+
+#ifdef CLIENT_DLL
+void CNEOBaseCombatWeapon::AddViewmodelBob(CBaseViewModel *viewmodel, Vector &origin, QAngle &angles)
+{
+	const Vector hipOrigin = origin;
+	const QAngle hipAngles = angles;
+	BaseClass::AddViewmodelBob(viewmodel, origin, angles);
+
+	const float scale = NeoAdsBobScale(assert_cast<CNEOPredictedViewModel *>(viewmodel)->GetAdsBlend());
+	origin = hipOrigin + (origin - hipOrigin) * scale;
+	angles = hipAngles + (angles - hipAngles) * scale;
 }
 #endif

@@ -6,6 +6,7 @@
 
 class CNEO_Player;
 class INEOPlayerAnimState;
+class CWeaponGhost;
 
 #include "basemultiplayerplayer.h"
 #include "simtimer.h"
@@ -34,9 +35,19 @@ enum EMenuSelectType
 // For rate-limiting thermoptic/etc visibility calculations
 struct CNEO_Player_FogCacheEntry
 {
-    bool m_bIsHidden{false};
-    float m_flUpdateTime{-1.0f};   // ensure update the first time
-    float m_flObscuredRatio{1.0f}; // more handy for debugging
+	bool m_bIsHidden{false};
+	float m_flUpdateTime{-1.0f};   // ensure update the first time
+	float m_flObscuredRatio{1.0f}; // more handy for debugging
+	float m_flHazard{0.0f};        // notice budget left in the current exposure
+	float m_flLastInView{-1.0f};   // last time the target was in view
+	float m_flLastOutOfSight{-1.0f}; // last sight check that found the target out of sight
+	bool m_bNoticed{false};
+	float m_flRollTime{-1.0f};     // fog roll for plainly visible targets
+	bool m_bRollHidden{false};
+	// the target life this entry describes
+	int m_iTargetSerial{-1};
+	int m_iTargetTeam{-1};
+	float m_flTargetDeathTime{-1.0f};
 };
 
 class CNEO_Player : public CHL2MP_Player
@@ -101,6 +112,7 @@ public:
 	virtual CBaseEntity* FindUseEntity() override;
 
 	virtual void InitVCollision(const Vector& vecAbsOrigin, const Vector& vecAbsVelocity) OVERRIDE;
+	virtual bool TestHitboxes(const Ray_t &ray, unsigned int fContentsMask, trace_t &tr) override;
 
 	virtual void ModifyFireBulletsDamage(CTakeDamageInfo* dmgInfo) OVERRIDE;
 
@@ -114,7 +126,12 @@ public:
 	virtual bool		IsHiddenByFog(CBaseEntity* target) const OVERRIDE;        ///< return true if given target cant be seen because of "fog"
 	virtual float		GetFogObscuredRatio(CBaseEntity* target) const OVERRIDE;  ///< return 0-1 ratio where zero is not obscured, and 1 is completely obscured
 	virtual float		GetFogObscuredRatio(float range) const OVERRIDE;		///< return 0-1 ratio where zero is not obscured, and 1 is completely obscured
-	float				GetCloakObscuredRatio(CNEO_Player* target) const;		///< return 0-1 ratio where zero is not obscured, and 1 is completely obscured
+	float				GetCloakNoticeRate(CNEO_Player* target, bool& seenAtOnce) const;	///< return the notice rate per second for a hidden target; seenAtOnce is set when the target is noticed at once
+	// Bot sight of a player: inView says whether this check found the target in the view cone with a clear line of sight.
+	// Returns true while the target is unnoticed or lost in fog.
+	bool				IsHiddenFromSight(CNEO_Player* target, bool inView) const;
+	// Bot sight of a player that this check found out of sight: ends the current stretch in view without the notice work.
+	void				NoteOutOfSight(CNEO_Player* target) const;
 
 	void AddNeoFlag(int flags)
 	{
@@ -142,6 +159,7 @@ public:
 	virtual bool	CanHearAndReadChatFrom(CBasePlayer *pPlayer) OVERRIDE;
 
 	bool IsCarryingGhost(void) const;
+	CWeaponGhost *GetBeaconingGhost(void) const;
 	bool IsObjective(void) const;
 
 	void Weapon_AimToggle(CNEOBaseCombatWeapon *pWep, const NeoWeponAimToggleE toggleType);
@@ -163,8 +181,6 @@ public:
 
 	void Weapon_SetZoom(const bool bZoomIn);
 
-	void SuperJump(void);
-
 	void RequestSetClass(int newClass);
 	void RequestSetSkin(int newSkin);
 	bool RequestSetLoadout(int loadoutNumber);
@@ -182,6 +198,8 @@ public:
 	bool IsAllowedToSuperJump(void);
 
 	bool GetInThermOpticCamo() const { return m_bInThermOpticCamo; }
+	// the classes whose vision mode the client draws as night vision (DoNEOVision)
+	bool HasNightVision() const { return GetClass() == NEO_CLASS_RECON || GetClass() == NEO_CLASS_JUGGERNAUT; }
 	// bots can't see anything, so they need an additional timer for cloak disruption events
 	bool GetBotCloakStateDisrupted() const { return !m_botThermOpticCamoDisruptedTimer.IsElapsed(); }
 	bool GetBotPauseFiring() const { return !m_botPauseFiringTimer.IsElapsed(); }
@@ -199,6 +217,17 @@ public:
 
 	virtual void StartWalking(void) OVERRIDE;
 	virtual void StopWalking(void) OVERRIDE;
+	bool IsMakingFootstepSounds(float* pVelRun={}, float* pSpeed={}, int* fLadder={}) const;
+	bool IsInSilentMoveMode() const;
+	int GetSilentMoveKeys(bool bCrouchFromPress) const;
+	bool IsOnFootstepGround() const;
+	bool IsLoudFootstep() const;
+	float GetSurfaceStepVolume(const surfacedata_t *psurface, bool bLoud) const;
+	void UpdateFootstepAverageVelocity();
+	void UpdateFootstepLanding();
+	void OnFootstepDecided();
+	void UpdateHeldStep(bool bLoud, surfacedata_t *psurface, const Vector &vecOrigin);
+	bool HoldStep(surfacedata_t *psurface, const Vector &vecOrigin);
 
 	// Cloak Power Interface
 	float CloakPower_Get(void) const ;
@@ -226,13 +255,9 @@ public:
 	
 	int ShouldTransmit( const CCheckTransmitInfo *pInfo) OVERRIDE;
 
-	int GetAttackersScores(const int attackerIdx) const;
-	int GetAttackerHits(const int attackerIdx) const;
-
 	void SetNameDupePos(const int dupePos);
 	int NameDupePos() const;
 
-	AttackersTotals GetAttackersTotals() const;
 	void StartShowDmgStats(const CTakeDamageInfo *info);
 
 	void AddPoints(int score, bool bAllowNegativeScore, bool bIgnorePlayerTakeover = false);
@@ -269,6 +294,7 @@ private:
 	void CheckLeanButtons();
 	void PlayCloakSound(bool removeLocalPlayer = true);
 	void SetCloakState(bool state);
+	void FixupOnGroundFlag();
 
 public:
 	CNetworkVar(int, m_iNeoClass);
@@ -283,8 +309,11 @@ public:
 		NextRoundPlayerRestoreFlags flags;
 		int iXP;
 		int iDeaths;
+		int iSpawnEntIdx;
+		int iLoadoutWepChoice;
 	};
 	NeoRestore m_iNextRestore = {};
+	int m_iSpawnEntIdx;
 
 	CNetworkVar(int, m_iLoadoutWepChoice);
 	CNetworkVar(int, m_iNextSpawnClassChoice);
@@ -295,7 +324,6 @@ public:
 	CNetworkVar(bool, m_bInThermOpticCamo);
 	CNetworkVar(bool, m_bLastTickInThermOpticCamo);
 	CNetworkVar(bool, m_bInVision);
-	CNetworkVar(bool, m_bHasBeenAirborneForTooLongToSuperJump);
 	CNetworkVar(bool, m_bInAim);
 	CNetworkVar(int, m_bInLean);
 	CNetworkVar(bool, m_bCarryingGhost);
@@ -303,19 +331,19 @@ public:
 	CNetworkHandle(CBaseEntity, m_hServerRagdoll);
 
 	CNetworkVar(float, m_flCamoAuxLastTime);
-	CNetworkVar(int, m_nVisionLastTick);
+	CNetworkVar(float, m_flVisionLastTime);
 	CNetworkVar(float, m_flJumpLastTime);
 	CNetworkVar(float, m_flNextPingTime);
 
 	// Used as 1-indexed, need MAX_PLAYERS_ARRAY_SAFE
-	CNetworkArray(int, m_rfAttackersScores, MAX_PLAYERS_ARRAY_SAFE);
-	CNetworkArray(float, m_rfAttackersAccumlator, MAX_PLAYERS_ARRAY_SAFE);
-	CNetworkArray(int, m_rfAttackersHits, MAX_PLAYERS_ARRAY_SAFE);
+	int m_riAttackersScores[MAX_PLAYERS_ARRAY_SAFE];
+	float m_rflAttackersAccumlator[MAX_PLAYERS_ARRAY_SAFE];
+	int m_riAttackersHits[MAX_PLAYERS_ARRAY_SAFE];
 
 	CNetworkVar(unsigned char, m_NeoFlags);
 	CNetworkString(m_szNeoName, MAX_PLAYER_NAME_LENGTH);
 	CNetworkString(m_szNeoClantag, NEO_MAX_CLANTAG_LENGTH);
-	CNetworkString(m_szNeoCrosshair, NEO_XHAIR_SEQMAX);
+	char m_szNeoCrosshair[NEO_XHAIR_SEQMAX] = {};
 	CNetworkVar(int, m_szNameDupePos);
 
 	// NEO NOTE (nullsystem): As dumb as client sets -> server -> client it may sound,
@@ -352,9 +380,6 @@ private:
 	bool m_bPreviouslyReloading;
 	bool m_bNeoNameHasSet;
 
-	float m_flLastAirborneJumpOkTime;
-	float m_flLastSuperJumpTime;
-
 	// Non-network version of m_szNeoName with dupe checker index
 	mutable char m_szNeoNameWDupeIdx[MAX_PLAYER_NAME_LENGTH + 10];
 	mutable bool m_szNeoNameWDupeIdxNeedUpdate;
@@ -366,6 +391,9 @@ private:
 	// Cache for GetFogObscuredRatio for each player
 	mutable CNEO_Player_FogCacheEntry m_playerFogCache[MAX_PLAYERS_ARRAY_SAFE];
 
+	CNEO_Player_FogCacheEntry* GetSightCacheEntry(CNEO_Player* target) const;
+	bool NoticeByBump(CNEO_Player* target, CNEO_Player_FogCacheEntry& cacheEntry) const;
+
 private:
 	CNEO_Player(const CNEO_Player&);
 
@@ -374,11 +402,29 @@ private:
 	void SpectatorTryReplacePlayer(CNEO_Player* pNeoPlayerToReplace);
 	void SpectatorTakeoverPlayerPreThink();
 	void SpectatorTakeoverPlayerInitiate(CNEO_Player* pPlayer);
+	// moves what other players had noticed about pBody over to this player taking it over
+	void TakeOverNoticeOf(const CNEO_Player* pBody);
 	void SpectatorTakeoverPlayerRevert(bool bHardReset=true);
 
 	CNetworkHandle(CNEO_Player, m_hSpectatorTakeoverPlayerTarget);
 	CNetworkHandle(CNEO_Player, m_hSpectatorTakeoverPlayerImpersonatingMe);
 
+	// Held step: the first audible step after pressing crouch, walk or aim, see UpdateHeldStep
+	bool IsHeldStepPending() const;
+	void PlayHeldStep(surfacedata_t *psurface, const Vector &vecOrigin);
+	int m_iHeldStep = NEO_FS_HELD_NONE;
+	int m_nHeldStepKeysDown = 0;
+	int m_nHeldStepArmedKeys = 0;
+	float m_flHeldStepQuietTime = -1.f;
+	float m_flHeldStepDropTime = 0.f;
+	float m_flHeldStepWindow = 0.f;
+
+	// Landing, see UpdateFootstepLanding
+	float m_flFootstepAirTime = -1.f;
+	bool m_bFootstepLanding = false;
+
+	// Ground velocity averaged over about the last step interval, see UpdateFootstepAverageVelocity
+	Vector m_vecFootstepAvgVelocity = vec3_origin;
 };
 
 inline CNEO_Player *ToNEOPlayer(CBaseEntity *pEntity)

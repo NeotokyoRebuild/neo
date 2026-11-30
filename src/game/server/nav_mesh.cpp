@@ -26,6 +26,12 @@
 #include "tf/nav_mesh/tf_nav_area.h"
 #endif
 
+#ifdef NEO
+#include "mathlib/polyhedron.h"
+#include "nav.h"
+#include "polylib.h"
+#include "world.h"
+#endif
 #ifdef NEXT_BOT
 #include "NextBot/NavMeshEntities/func_nav_prerequisite.h"
 #endif
@@ -37,6 +43,14 @@
 
 
 #define DrawLine( from, to, duration, red, green, blue )		NDebugOverlay::Line( from, to, red, green, blue, true, NDEBUG_PERSIST_TILL_NEXT_SERVER )
+
+#ifdef NEO
+static auto DrawBrushLadderLine(const Vector& from, const Vector& to, float duration = NDEBUG_PERSIST_TILL_NEXT_SERVER,
+	int r = 255, int g=255, int b=255)
+{
+	return NDebugOverlay::Line(from, to, r, g, b, true, duration);
+}
+#endif
 
 
 /**
@@ -56,6 +70,12 @@ ConVar nav_max_vis_delta_list_length( "nav_max_vis_delta_list_length", "64", FCV
 
 extern ConVar nav_show_potentially_visible;
 
+#ifdef NEO
+ConVar nav_generate_debug_brushladders("nav_generate_debug_brushladders", "0", FCVAR_CHEAT,
+	"If non-zero, will only visualize ladder brush generation during nav_generate and do nothing else. "
+	"The visualization will remain visible for the amount of seconds specified by cvar value.",
+	true, false, false, 0);
+#endif
 
 
 bool FindGroundForNode( Vector *pos, Vector *normal );
@@ -69,10 +89,12 @@ CNavMesh::CNavMesh( void )
 	m_editMode = NORMAL;
 	m_bQuitWhenFinished = false;
 	m_hostThreadModeRestoreValue = 0;
+#ifndef NEO
 	m_placeCount = 0;
 	m_placeName = NULL;
 
 	LoadPlaceDatabase();
+#endif // NEO
 
 	ListenForGameEvent( "round_start" );
 //	ListenForGameEvent( "round_start_pre_entity" );
@@ -89,11 +111,15 @@ CNavMesh::~CNavMesh()
 	if (m_spawnName)
 		delete [] m_spawnName;
 
+#ifdef NEO
+	m_placeName.RemoveAll();
+#else
  // !!!!bug!!! why does this crash in linux on server exit
 	for( unsigned int i=0; i<m_placeCount; ++i )
 	{
 		delete [] m_placeName[i];
 	}
+#endif // NEO
 
 }
 
@@ -134,6 +160,10 @@ void CNavMesh::Reset( void )
 	}
 
 	m_spawnName = NULL;
+	
+#ifdef NEO
+	m_placeName.RemoveAll();
+#endif // NEO
 
 	m_walkableSeeds.RemoveAll();
 }
@@ -513,9 +543,40 @@ void CNavMesh::AddNavArea( CNavArea *area )
 	{
 		m_transientAreas.AddToTail( area );
 	}
+	
+#ifdef NEO
+	IncrementNumPlaces(area->GetPlace(), area);
+#endif // NEO
 
 	++m_areaCount;
 }
+
+#ifdef NEO
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Add an area to every grid cell of its extent that does not hold it yet.
+ * Merging grows an area in place, so its new part would otherwise be missing from the grid.
+ */
+void CNavMesh::AddNavAreaToGrid( CNavArea *area )
+{
+	const int loX = WorldToGridX( area->GetCorner( NORTH_WEST ).x );
+	const int loY = WorldToGridY( area->GetCorner( NORTH_WEST ).y );
+	const int hiX = WorldToGridX( area->GetCorner( SOUTH_EAST ).x );
+	const int hiY = WorldToGridY( area->GetCorner( SOUTH_EAST ).y );
+
+	for ( int y = loY; y <= hiY; ++y )
+	{
+		for ( int x = loX; x <= hiX; ++x )
+		{
+			NavAreaVector &cell = m_grid[ x + y*m_gridSizeX ];
+			if ( !cell.HasElement( area ) )
+			{
+				cell.AddToTail( area );
+			}
+		}
+	}
+}
+#endif // NEO
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -567,6 +628,10 @@ void CNavMesh::RemoveNavArea( CNavArea *area )
 
 	m_avoidanceObstacleAreas.FindAndRemove( area );
 	m_blockedAreas.FindAndRemove( area );
+
+#ifdef NEO
+	DecrementNumPlaces(area->GetPlace(), area);
+#endif // NEO
 
 	--m_areaCount;
 }
@@ -1100,6 +1165,7 @@ unsigned int CNavMesh::GetPlace( const Vector &pos ) const
 	return UNDEFINED_PLACE;
 }
 
+#ifndef NEO
 //--------------------------------------------------------------------------------------------------------------
 /**
  * Load the place names from a file
@@ -1184,6 +1250,7 @@ void CNavMesh::LoadPlaceDatabase( void )
 		m_placeName[i] = placeNames[i];
 	}
 }
+#endif // NEO
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -1192,8 +1259,13 @@ void CNavMesh::LoadPlaceDatabase( void )
  */
 const char *CNavMesh::PlaceToName( Place place ) const
 {
+#ifdef NEO
+	if (place >= 1 && place <= (Place)m_placeName.Count())
+		return m_placeName[ (int)place - 1 ].name;
+#else
 	if (place >= 1 && place <= m_placeCount)
 		return m_placeName[ (int)place - 1 ];
+#endif // NEO
 
 	return NULL;
 }
@@ -1206,10 +1278,17 @@ const char *CNavMesh::PlaceToName( Place place ) const
  */
 Place CNavMesh::NameToPlace( const char *name ) const
 {
+#ifdef NEO
+	for( unsigned int i=0; i<(Place)m_placeName.Count(); ++i )
+	{
+		if (FStrEq( m_placeName[i].name, name ))
+			return i+1;
+#else
 	for( unsigned int i=0; i<m_placeCount; ++i )
 	{
 		if (FStrEq( m_placeName[i], name ))
 			return i+1;
+#endif // NEO
 	}
 
 	return UNDEFINED_PLACE;
@@ -1224,14 +1303,30 @@ Place CNavMesh::PartialNameToPlace( const char *name ) const
 {
 	Place found = UNDEFINED_PLACE;
 	bool isAmbiguous = false;
+#ifdef NEO
+	for(unsigned int i=0; i<(Place)m_placeName.Count(); i++)
+#else
 	for( unsigned int i=0; i<m_placeCount; ++i )
+#endif // NEO
 	{
+#ifdef NEO
+		if (!strnicmp( m_placeName[i].name, name, strlen( name ) ))
+#else
 		if (!strnicmp( m_placeName[i], name, strlen( name ) ))
+#endif // NEO
 		{
 			// check for exact match in case of subsets of other strings
+#ifdef NEO
+			if (!stricmp( m_placeName[i].name, name ))
+#else
 			if (!stricmp( m_placeName[i], name ))
+#endif // NEO
 			{
+#ifdef NEO
+				found = NameToPlace( m_placeName[i].name );
+#else
 				found = NameToPlace( m_placeName[i] );
+#endif // NEO
 				isAmbiguous = false;
 				break;
 			}
@@ -1242,7 +1337,11 @@ Place CNavMesh::PartialNameToPlace( const char *name ) const
 			}
 			else
 			{
+#ifdef NEO
+				found = NameToPlace( m_placeName[i].name );
+#else
 				found = NameToPlace( m_placeName[i] );
+#endif // NEO
 			}
 		}
 	}
@@ -1253,6 +1352,91 @@ Place CNavMesh::PartialNameToPlace( const char *name ) const
 	return found;
 }
 
+#ifdef NEO
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Given a place, return the average center of all the nav areas belonging to that place.
+ */
+const Vector CNavMesh::PlaceToLocation( Place place ) const
+{
+	if (place >= 1 && place <= (Place)m_placeName.Count())
+		return m_placeName[ (int)place - 1 ].averageCenter;
+
+	return vec3_origin;
+}
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Return the first unused index in m_placeName
+ */
+Place CNavMesh::LoadPlace(const char* name)
+{
+	PlaceNameAndCount placeNameAndCount = { "", 0 };
+	V_strcpy_safe(placeNameAndCount.name, name);
+	return m_placeName.AddToTail(placeNameAndCount) + 1;
+}
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Return the first unused or empty index in m_placeName
+ */
+Place CNavMesh::NextAvailablePlace(const char* name)
+{
+	for (int i = 0; i < m_placeName.Count(); i++)
+	{
+		if (m_placeName[i].count <= 0)
+		{
+			V_strcpy_safe(m_placeName[i].name, name);
+			m_placeName[i].count = 0;
+			return i+1;
+		}
+	}
+	
+	PlaceNameAndCount placeNameAndCount = { "", 0 };
+	V_strcpy_safe(placeNameAndCount.name, name);
+	return m_placeName.AddToTail(placeNameAndCount) + 1;
+}
+
+void CNavMesh::IncrementNumPlaces(Place place, CNavArea* area)
+{
+	if (place <= UNDEFINED_PLACE || place > (Place)m_placeName.Count())
+	{
+		return;
+	}
+
+	const int i = place - 1;
+	const int newCount = m_placeName[i].count + 1;
+	if (newCount != 0)
+	{
+		m_placeName[i].averageCenter = ((m_placeName[i].averageCenter * m_placeName[i].count) + area->GetCenter()) / newCount;
+	}
+	else
+	{
+		m_placeName[i].averageCenter = vec3_origin;
+	}
+	m_placeName[i].count = newCount;
+}
+
+void CNavMesh::DecrementNumPlaces(Place place, CNavArea* area)
+{
+	if (place <= UNDEFINED_PLACE || place > (Place)m_placeName.Count())
+	{
+		return;
+	}
+	
+	const int i = place - 1;
+	const int newCount = m_placeName[i].count - 1;
+	if (newCount != 0)
+	{
+		m_placeName[i].averageCenter = ((m_placeName[i].averageCenter * m_placeName[i].count) - area->GetCenter()) / newCount;
+	}
+	else
+	{
+		m_placeName[i].averageCenter = vec3_origin;
+	}
+	m_placeName[i].count = newCount;
+}
+#endif // NEO
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -1264,12 +1448,24 @@ int CNavMesh::PlaceNameAutocomplete( char const *partial, char commands[ COMMAND
 	partial += Q_strlen( "nav_use_place " );
 	int partialLength = Q_strlen( partial );
 
+#ifdef NEO
+	for( unsigned int i=0; i<(Place)m_placeName.Count(); i++ )
+#else
 	for( unsigned int i=0; i<m_placeCount; ++i )
+#endif // NEO
 	{
+#ifdef NEO
+		if ( !Q_strnicmp( m_placeName[i].name, partial, partialLength ) )
+#else
 		if ( !Q_strnicmp( m_placeName[i], partial, partialLength ) )
+#endif // NEO
 		{
 			// Add the place name to the autocomplete array
+#ifdef NEO
+			Q_snprintf( commands[ numMatches++ ], COMMAND_COMPLETION_ITEM_LENGTH, "nav_use_place %s", m_placeName[i].name );
+#else
 			Q_snprintf( commands[ numMatches++ ], COMMAND_COMPLETION_ITEM_LENGTH, "nav_use_place %s", m_placeName[i] );
+#endif // NEO
 
 			// Make sure we don't try to return too many place names
 			if ( numMatches == COMMAND_COMPLETION_MAXITEMS )
@@ -1295,7 +1491,11 @@ int StringSort (const SortStringType *s1, const SortStringType *s2)
  */
 void CNavMesh::PrintAllPlaces( void ) const
 {
+#ifdef NEO
+	if (m_placeName.Count() == 0)
+#else
 	if (m_placeCount == 0)
+#endif // NEO
 	{
 		Msg( "There are no entries in the Place database.\n" );
 		return;
@@ -1304,9 +1504,17 @@ void CNavMesh::PrintAllPlaces( void ) const
 	unsigned int i;
 
 	CUtlVector< SortStringType > placeNames;
+#ifdef NEO
+	for ( i=0; i<(Place)m_placeName.Count(); i++ )
+#else
 	for ( i=0; i<m_placeCount; ++i )
+#endif // NEO
 	{
+#ifdef NEO
+		placeNames.AddToTail( m_placeName[i].name );
+#else
 		placeNames.AddToTail( m_placeName[i] );
+#endif // NEO
 	}
 	placeNames.Sort( StringSort );
 
@@ -2384,6 +2592,39 @@ void CommandNavUsePlace( const CCommand &args )
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
 
+#ifdef NEO
+	if (args.ArgC() != 2)
+	{
+		Warning("Usage: nav_use_place \"custom place name\";");
+		return;
+	}
+	
+	if (Q_strcmp(args[1], "") == 0)
+	{
+		TheNavMesh->SetNavPlace(UNDEFINED_PLACE);
+		Msg( "Current place cleared, paint to remove places\n" );
+		return;
+	}
+
+	char usePlaceName[MAX_PLACE_NAME_LENGTH];
+	V_strcpy_safe(usePlaceName, args[1]);
+
+	if (V_strlen(usePlaceName) != V_strlen(args[1]))
+	{
+		Warning("Place name clamped to \"%s\"\n", usePlaceName);
+	}
+
+	if (Place place = TheNavMesh->NameToPlace(usePlaceName);
+		place != UNDEFINED_PLACE)
+	{
+		Msg( "Current place set to '%s'\n", usePlaceName );
+		TheNavMesh->SetNavPlace(place);
+		return;
+	}
+	
+	Msg( "Current place set to new place '%s'\n", usePlaceName );
+	TheNavMesh->SetNavPlace(TheNavMesh->NextAvailablePlace(usePlaceName));
+#else
 	if (args.ArgC() == 1)
 	{
 		// no arguments = list all available places
@@ -2404,6 +2645,7 @@ void CommandNavUsePlace( const CCommand &args )
 			TheNavMesh->SetNavPlace( place );
 		}
 	}
+#endif // NEO
 }
 static ConCommand nav_use_place( "nav_use_place", CommandNavUsePlace, "If used without arguments, all available Places will be listed. If a Place argument is given, the current Place is set.", FCVAR_GAMEDLL | FCVAR_CHEAT, PlaceNameAutocompleteCallback );
 
@@ -2422,6 +2664,20 @@ void CommandNavPlaceReplace( const CCommand &args )
 	else
 	{
 		// two arguments - replace the first place with the second
+#ifdef NEO
+		Place oldPlace = TheNavMesh->NameToPlace(args[1]);
+		if (oldPlace == UNDEFINED_PLACE)
+		{
+			Msg("Old place name not found");
+			return;
+		}
+		
+		Place newPlace = TheNavMesh->NameToPlace(args[2]);
+		if (Q_stricmp(args[2], "") != 0 && newPlace == UNDEFINED_PLACE)
+		{
+			newPlace = TheNavMesh->NextAvailablePlace(args[2]);
+		}
+#else
 		Place oldPlace = TheNavMesh->PartialNameToPlace( args[ 1 ] );
 		Place newPlace = TheNavMesh->PartialNameToPlace( args[ 2 ] );
 
@@ -2430,6 +2686,7 @@ void CommandNavPlaceReplace( const CCommand &args )
 			Msg( "Ambiguous\n" );
 		}
 		else
+#endif // NEO
 		{
 			FOR_EACH_VEC( TheNavAreas, it )
 			{
@@ -3019,6 +3276,293 @@ void CNavMesh::DestroyLadders( void )
 	m_markedLadder = NULL;
 	m_selectedLadder = NULL;
 }
+#ifdef NEO
+
+void CNavMesh::LadderFromPolyhedron(const CPolyhedron* polyhedron)
+{
+	Assert(polyhedron);
+
+	if (nav_generate_debug_brushladders.GetBool())
+	{
+		Assert(debugoverlay);
+	}
+
+	// To be used for the center position of each polygon of the polyhedron.
+	// By reference, because the final CommandNavBuildLadder call which actually builds the ladder
+	// depends on this state, and we can spare the extra Vector by just assigning to it directly.
+	Vector& polyCenter = m_editCursorPos;
+	Vector& polyNormal = m_surfaceNormal;
+
+	const int firstLadder = m_ladders.Count();
+
+	Vector polyMins, polyMaxs;
+	trace_t tr;
+	for (int i = 0; i < polyhedron->iPolygonCount; ++i)
+	{
+		const auto& polygon = polyhedron->pPolygons[i];
+		polyNormal = { polygon.polyNormal.x, polygon.polyNormal.y, polygon.polyNormal.z };
+#ifdef DBGFLAG_ASSERT
+		{
+			Assert(polyNormal.IsValid());
+			Assert(!polyNormal.IsZero());
+			AssertFloatEquals(polyNormal.Length(), 1.f, 0.01f); // unit vector
+		}
+#endif
+		// Can't build up/down facing ladder mounting points, skip
+		if (!polyNormal.x && !polyNormal.y)
+		{
+			continue;
+		}
+		// Also reject sides that the nav system considers too flat for ladders
+		if (polyNormal.z)
+		{
+			extern ConVar nav_slope_limit;
+			Assert(nav_slope_limit.GetFloat() >= 0);
+			Assert(nav_slope_limit.GetFloat() <= 1);
+			if (abs(polyNormal.z) > nav_slope_limit.GetFloat())
+			{
+				continue;
+			}
+		}
+
+		if (nav_generate_debug_brushladders.GetBool())
+		{
+			DevMsg("---\n\t%d POLYGON: %d\n", i, polygon.iIndexCount);
+		}
+
+		ClearBounds(polyMins, polyMaxs);
+
+		for (int j = 0; j < polygon.iIndexCount; ++j)
+		{
+			auto index = polygon.iFirstIndex + j;
+			const auto& idxLineRef = polyhedron->pIndices[index];
+			const auto& pointIndices = polyhedron->pLines[idxLineRef.iLineIndex].iPointIndices;
+
+			const Vector& linePos1 = polyhedron->pVertices[pointIndices[0]];
+			const Vector& linePos2 = polyhedron->pVertices[pointIndices[1]];
+			Assert(linePos1.IsValid());
+			Assert(linePos2.IsValid());
+			Assert(linePos1 != linePos2);
+
+			AddPointToBounds(linePos1, polyMins, polyMaxs);
+			AddPointToBounds(linePos2, polyMins, polyMaxs);
+
+			if (nav_generate_debug_brushladders.GetBool())
+			{
+				DevMsg("\t\tLINE: %f %f %f ->  %f %f %f\n",
+					linePos1.x, linePos1.y, linePos1.z,
+					linePos2.x, linePos2.y, linePos2.z);
+
+				static int r = 0;
+				r = (r + 25) % 255;
+				DrawBrushLadderLine(linePos1, linePos2,
+					nav_generate_debug_brushladders.GetFloat(), r, 255, 255);
+			}
+		}
+		polyCenter = VectorLerp(polyMins, polyMaxs, 0.5);
+
+		enum LadderPolyFilterReason {
+			ThisIsFine = 0, // No problems detected, do not filter this poly.
+			TooSlim, // At least one of the dimensions of this 2D poly is unacceptably slim for bot navigation.
+			TooCramped, // Insufficient nav clearance for bots to meaningfully mount here.
+		} filter = ThisIsFine;
+
+		// Ignore ladder polygons that are super slim, because it's likely either a side
+		// or a bevel of the actual intended mounting point.
+		// While such surfaces *could* sometimes be used by humans, they require a lot of
+		// finesse to meaningfully traverse, so it's better for the bots to prefer the obvious
+		// large mapper-intended primary climb surfaces. Of course, the mapper could opt
+		// to manually markup their custom slim ladders as usual outside the auto-gen.
+		constexpr float smallestLadderDimToConsider = 4;
+		int nSmaller = 0;
+		nSmaller += (polyMaxs.x - polyMins.x < smallestLadderDimToConsider);
+		nSmaller += (polyMaxs.y - polyMins.y < smallestLadderDimToConsider);
+		nSmaller += (polyMaxs.z - polyMins.z < smallestLadderDimToConsider);
+		// Because the poly mins/maxs are modeling a 2D surface, it is expected for
+		// one of the dimensions to be 0 or near 0. But if 2 or more are below
+		// smallestLadderDimToConsider, then we do want to filter.
+		if (nSmaller > 1)
+		{
+			filter = TooSlim;
+		}
+
+		else if (filter == ThisIsFine)
+		{
+			// Cull ladder sides facing the wall etc.
+			// Need clearance of at least GenerationStepSize in front of the ladder to mount.
+			UTIL_TraceLine(
+				polyCenter + (polyNormal * ON_EPSILON),
+				polyCenter + (polyNormal * GenerationStepSize),
+				GetGenerationTraceMask(), nullptr, COLLISION_GROUP_NONE, &tr);
+			if (tr.DidHit())
+			{
+				filter = TooCramped;
+			}
+		}
+
+		if (nav_generate_debug_brushladders.GetBool())
+		{
+			Color c;
+			switch (filter)
+			{
+			case ThisIsFine:
+				c = COLOR_LIME;
+				break;
+			case TooSlim:
+				c = COLOR_DARK_ORANGE;
+				break;
+			case TooCramped:
+				c = COLOR_NEON_PINK;
+				break;
+			default:
+				c = COLOR_BLACK;
+				Assert(false);
+				break;
+			}
+			DevMsg("\t\tPOLY NORMAL: %f %f %f\n",
+				polyNormal.x, polyNormal.y, polyNormal.z);
+			DrawBrushLadderLine(polyCenter, polyCenter + (polyNormal * GenerationStepSize),
+				nav_generate_debug_brushladders.GetFloat(), c.r(), c.g(), c.b());
+		}
+
+		if (filter != ThisIsFine)
+		{
+			if (nav_generate_debug_brushladders.GetBool())
+			{
+				DevMsg("\t\tREJECTED! enum: %d\n", filter);
+			}
+			continue;
+		}
+
+		// Create for real only if we're not debugging this logic
+		if (nav_generate_debug_brushladders.GetBool())
+		{
+			continue;
+		}
+
+		// Set up state as required by the CommandNavBuildLadder call below
+		m_editMode = EditModeType::NORMAL;
+		m_climbableSurface = true;
+
+		CommandNavBuildLadder(NAV_LADDER_SOURCE_BRUSH);
+	}
+
+	RemoveNarrowSideLadders(firstLadder);
+}
+
+// A climb brush often has climbable end faces narrower than its main face. The player hull
+// overhangs such a face, so a small sideways drift while climbing loses the surface, and bots
+// mounting one fall off. Drop a ladder of the brush when a wider one facing another way covers
+// the same height.
+void CNavMesh::RemoveNarrowSideLadders(int firstLadder)
+{
+	constexpr float widthTolerance = 1.0f;
+
+	for (int i = m_ladders.Count() - 1; i >= firstLadder; --i)
+	{
+		const CNavLadder* ladder = m_ladders[i];
+		bool covered = false;
+		for (int j = firstLadder; j < m_ladders.Count() && !covered; ++j)
+		{
+			const CNavLadder* other = m_ladders[j];
+			covered = other->GetDir() != ladder->GetDir()
+				&& other->m_width > ladder->m_width + widthTolerance
+				&& other->m_top.z >= ladder->m_top.z - StepHeight
+				&& other->m_bottom.z <= ladder->m_bottom.z + StepHeight;
+		}
+
+		if (!covered)
+		{
+			continue;
+		}
+
+		CNavLadder* sideLadder = m_ladders[i];
+		m_ladders.Remove(i);
+		OnEditDestroyNotify(sideLadder);
+		delete sideLadder;
+	}
+}
+
+bool CNavMesh::BuildWorldBrushLadders()
+{
+	if (!enginetrace || gpGlobals->bMapLoadFailed || !GetWorldEntity())
+	{
+		Warning("%s: no engine trace or world available\n", __FUNCTION__);
+		return false;
+	}
+
+	const Vector mins(MIN_COORD_FLOAT, MIN_COORD_FLOAT, MIN_COORD_FLOAT);
+	const Vector maxs(MAX_COORD_FLOAT, MAX_COORD_FLOAT, MAX_COORD_FLOAT);
+	CUtlVector<int> brushIds;
+	enginetrace->GetBrushesInAABB(mins, maxs, &brushIds, CONTENTS_LADDER);
+	if (brushIds.Count() > 1)
+	{
+		brushIds.Sort();
+	}
+
+	constexpr int minimumBrushPlanes = 4;
+	CUtlVector<CUtlVector<Vector4D>> planesOfLadderBrushes;
+	for (int i = 0; i < brushIds.Count(); ++i)
+	{
+		const int brushId = brushIds[i];
+		if (i > 0 && brushId == brushIds[i - 1])
+		{
+			continue;
+		}
+
+		CUtlVector<Vector4D> planes;
+		int contents = 0;
+		if (!enginetrace->GetBrushInfo(brushId, &planes, &contents))
+		{
+			Warning("%s: could not read brush %d\n", __FUNCTION__, brushId);
+			continue;
+		}
+
+		// GetBrushesInAABB can return brushes outside the contents mask.
+		if (!(contents & CONTENTS_LADDER))
+		{
+			continue;
+		}
+
+		if (planes.Count() < minimumBrushPlanes || planes.Count() > MAX_MAP_BRUSHSIDES)
+		{
+			Warning("%s: invalid plane count %d for ladder brush %d\n",
+				__FUNCTION__, planes.Count(), brushId);
+			return false;
+		}
+
+		for (const auto& plane : planes)
+		{
+			if (!plane.IsValid())
+			{
+				Warning("%s: invalid plane for ladder brush %d\n", __FUNCTION__, brushId);
+				return false;
+			}
+		}
+
+		planesOfLadderBrushes.AddToTailGetPtr()->Swap(planes);
+	}
+
+	for (const auto& planesOfLadderBrush : planesOfLadderBrushes)
+	{
+		auto* polyhedron = GeneratePolyhedronFromPlanes(
+			planesOfLadderBrush.Base()->Base(),
+			planesOfLadderBrush.Count(),
+			ON_EPSILON, true);
+
+		if (!polyhedron)
+		{
+			Assert(false);
+			return false;
+		}
+
+		LadderFromPolyhedron(polyhedron);
+		polyhedron->Release();
+	}
+
+	return true;
+}
+#endif
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -3459,11 +4003,16 @@ void CNavMesh::UpdateAvoidanceObstacleAreas( void )
 
 
 
+#ifdef NEO
+extern void ReleaseVisDeltaStamps( void );
+#else
 extern CUtlHash< NavVisPair_t, CVisPairHashFuncs, CVisPairHashFuncs > *g_pNavVisPairHash;
+#endif // NEO
 
 //--------------------------------------------------------------------------------------------------------
 void CNavMesh::BeginVisibilityComputations( void )
 {
+#ifndef NEO
 	if ( !g_pNavVisPairHash )
 	{
 		g_pNavVisPairHash = new CUtlHash< NavVisPair_t, CVisPairHashFuncs, CVisPairHashFuncs >( 16*1024 );
@@ -3472,11 +4021,15 @@ void CNavMesh::BeginVisibilityComputations( void )
 	{
 		g_pNavVisPairHash->RemoveAll();
 	}
+#endif // NEO
 
 	FOR_EACH_VEC( TheNavAreas, it )
 	{
 		CNavArea *area = TheNavAreas[ it ];
 		area->ResetPotentiallyVisibleAreas();
+#ifdef NEO
+		area->m_isVisibilityComputed = false;
+#endif // NEO
 	}
 }
 
@@ -3487,7 +4040,9 @@ void CNavMesh::BeginVisibilityComputations( void )
  */
 void CNavMesh::EndVisibilityComputations( void )
 {
+#ifndef NEO
 	g_pNavVisPairHash->RemoveAll();
+#endif // NEO
 
 	int avgVisLength = 0;
 	int maxVisLength = 0;
@@ -3571,4 +4126,8 @@ void CNavMesh::EndVisibilityComputations( void )
 	}
 
 	Msg( "NavMesh Visibility List Lengths:  min = %d, avg = %d, max = %d\n", minVisLength, avgVisLength, maxVisLength );
+
+#ifdef NEO
+	ReleaseVisDeltaStamps();
+#endif // NEO
 }

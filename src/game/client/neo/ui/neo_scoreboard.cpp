@@ -3,13 +3,13 @@
 #include "c_neo_player.h"
 #include "neo_gamerules.h"
 #include "neo_theme.h"
+#include "c_neo_killer_damage_infos.h"
 
 #include <inputsystem/iinputsystem.h>
 #include <voice_status.h>
 #include <c_playerresource.h>
 #include <steam/isteamutils.h>
 #include <c_team.h>
-#include <vgui_avatarimage.h>
 #include <vgui_controls/ImageList.h>
 #include <vgui/ILocalize.h>
 #include <vgui/IInput.h>
@@ -22,7 +22,6 @@ ConVar neo_show_scoreboard_avatars("neo_show_scoreboard_avatars", "1", FCVAR_ARC
 ConVar cl_neo_hud_scoreboard_padding("cl_neo_hud_scoreboard_padding", "0", FCVAR_ARCHIVE, "Adjust scoreboard space padding. 0 = default, 1 = compact, 2 = spacious", true, 0.0f, true, 2.0f);
 extern ConVar cl_neo_streamermode;
 extern ConVar cl_neo_squad_hud_original;
-extern ConVar sv_neo_readyup_lobby;
 extern ConVar cl_neo_hud_team_swap_sides;
 
 enum ENeoScoreBoardPopup
@@ -73,9 +72,6 @@ CNEOScoreBoard::CNEOScoreBoard(IViewPort *pViewPort)
 	ListenForGameEvent("game_newmap");
 	ListenForGameEvent("hltv_status");
 
-	m_mapAvatarsToImageList.SetLessFunc(DefLessFunc(CSteamID));
-	m_mapAvatarsToImageList.RemoveAll();
-
 	g_pNeoScoreBoard = this;
 
 	for (int i = 0; i < CROSSHAIR_STYLE__TOTAL; ++i)
@@ -95,10 +91,6 @@ CNEOScoreBoard::~CNEOScoreBoard()
 	if (g_pNeoScoreBoard == this)
 	{
 		g_pNeoScoreBoard = nullptr;
-	}
-	if (m_pImageList)
-	{
-		delete m_pImageList;
 	}
 }
 
@@ -153,7 +145,7 @@ void CNEOScoreBoard::ShowPanel(bool bShow)
 	}
 	// Catch the case where we call ShowPanel before ApplySchemeSettings, eg when
 	// going from windowed <-> fullscreen
-	if (m_pImageList == NULL)
+	if (!m_bAppliedApplyScheme)
 	{
 		InvalidateLayout(true, true);
 	}
@@ -191,6 +183,12 @@ void CNEOScoreBoard::FireGameEvent(IGameEvent *event)
 	{
 		m_HLTVSpectators = event->GetInt("clients") - event->GetInt("proxies");
 	}
+	else if (0 == V_strcmp(type, "server_spawn"))
+	{
+		const char *hostname = event->GetString("hostname");
+		g_pVGuiLocalize->ConvertANSIToUnicode(hostname,
+				m_wszHostname, sizeof(m_wszHostname));
+	}
 
 	if (IsVisible())
 	{
@@ -223,12 +221,7 @@ void CNEOScoreBoard::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 	m_playerPopup = {};
 	m_iTotalPlayers = 0;
-	if (m_pImageList)
-	{
-		delete m_pImageList;
-	}
-	m_pImageList = new vgui::ImageList(false);
-	m_mapAvatarsToImageList.RemoveAll();
+	m_bAppliedApplyScheme = true;
 
 	m_flNextUpdateTime = gpGlobals->curtime + 0.1f;
 
@@ -292,7 +285,6 @@ void CNEOScoreBoard::Reset()
 	m_iTotalPlayers = 0;
 	V_memset(m_playersInfo, 0, sizeof(m_playersInfo));
 	m_flNextUpdateTime = 0;
-	m_mapAvatarsToImageList.RemoveAll();
 }
 
 void CNEOScoreBoard::ToggleMouseCapture(const bool bUseMouse)
@@ -327,14 +319,28 @@ void CNEOScoreBoard::Update()
 	}
 
 	const int iLocalPlayerTeam = pLocalPlayer->GetTeamNumber();
-	const bool bLocalPlaying = (TEAM_JINRAI == iLocalPlayerTeam || TEAM_NSF == iLocalPlayerTeam);
+	const bool bLocalPlaying = (iLocalPlayerTeam >= FIRST_GAME_TEAM);
 	const bool bIsTeamplay = NEORules()->IsTeamplay();
 
+	const bool bShowDamageInfo = pLocalPlayer->IsPlayerDead()
+			&& NEORules()->InRoundState()
+			&& bLocalPlaying;
+
+	// Zero array every update
 	m_iTotalPlayers = 0;
+	V_memset(m_playersInfo, 0, sizeof(m_playersInfo));
+
+	m_bSourceTVEnabled = false;
 	for (int i = 1; i <= gpGlobals->maxClients; ++i)
 	{
 		if (false == g_PR->IsConnected(i))
 		{
+			continue;
+		}
+
+		if (g_PR->IsHLTV(i))
+		{
+			m_bSourceTVEnabled = true;
 			continue;
 		}
 
@@ -372,36 +378,43 @@ void CNEOScoreBoard::Update()
 			pPlayerInfo->steamID.Clear();
 		}
 
-		const bool bIsPlaying = (TEAM_JINRAI == pPlayerInfo->iTeam || TEAM_NSF == pPlayerInfo->iTeam);
-		pPlayerInfo->iXP = bIsPlaying ? g_PR->GetXP(i) : 0;
-		pPlayerInfo->iDeaths = bIsPlaying ? g_PR->GetDeaths(i) : 0;
+		const bool bIsPlaying = (pPlayerInfo->iTeam >= FIRST_GAME_TEAM);
 
-		// Damage infos
-		const bool bShowDamageInfo = pLocalPlayer->IsPlayerDead()
-				&& NEORules()->InRoundState()
-				&& (pLocalPlayer->GetTeamNumber() == TEAM_JINRAI
-						|| pLocalPlayer->GetTeamNumber() == TEAM_NSF)
-				&& bIsTeamplay;
+		if (bIsPlaying)
+		{
+			pPlayerInfo->iXP = g_PR->GetXP(i);
+			pPlayerInfo->iDeaths = g_PR->GetDeaths(i);
 
-		if (bShowDamageInfo && pNeoPlayer && false == pNeoPlayer->IsHLTV()
-				&& (pNeoPlayer->GetTeamNumber() == TEAM_JINRAI
-						|| pNeoPlayer->GetTeamNumber() == TEAM_NSF))
-		{
-			pPlayerInfo->iDealtDmgs = pNeoPlayer->GetAttackersScores(pLocalPlayer->entindex());
-			pPlayerInfo->iDealtHits = pNeoPlayer->GetAttackerHits(pLocalPlayer->entindex());
-			pPlayerInfo->iTakenDmgs = pLocalPlayer->GetAttackersScores(pNeoPlayer->entindex());
-			pPlayerInfo->iTakenHits = pLocalPlayer->GetAttackerHits(pNeoPlayer->entindex());
-			pPlayerInfo->bKilledYou = (pNeoPlayer->entindex() == g_neoKillerInfos.iEntIndex);
-			pPlayerInfo->bYouKilled = pLocalPlayer->m_rfNeoPlayerIdxsKilledByLocal[pNeoPlayer->entindex()];
-		}
-		else
-		{
-			pPlayerInfo->iDealtDmgs = 0;
-			pPlayerInfo->iDealtHits = 0;
-			pPlayerInfo->iTakenDmgs = 0;
-			pPlayerInfo->iTakenHits = 0;
-			pPlayerInfo->bKilledYou = false;
-			pPlayerInfo->bYouKilled = false;
+			// Damage infos
+			if (bShowDamageInfo)
+			{
+				AttackersTotals *pDmgReport = nullptr;
+				for (int j = 0; j < g_neoDamageReportSize; ++j)
+				{
+					if (g_neoDamageReport[j].iUserID == pPlayerInfo->iUserID)
+					{
+						pDmgReport = &g_neoDamageReport[j];
+						break;
+					}
+				}
+				if (pDmgReport)
+				{
+					pPlayerInfo->iDealtDmgs = pDmgReport->iDealtDmgs;
+					pPlayerInfo->iDealtHits = pDmgReport->iDealtHits;
+					pPlayerInfo->iTakenDmgs = pDmgReport->iTakenDmgs;
+					pPlayerInfo->iTakenHits = pDmgReport->iTakenHits;
+					pPlayerInfo->bKilledYou = pNeoPlayer ? (pNeoPlayer->entindex() == g_neoKillerInfos.iEntIndex) : false;
+					pPlayerInfo->bYouKilled = false;
+					for (int j = 0; j < g_neoUserIDsLocalKilledSize; ++j)
+					{
+						if (g_neoUserIDsLocalKilled[j] == pPlayerInfo->iUserID)
+						{
+							pPlayerInfo->bYouKilled = true;
+							break;
+						}
+					}
+				}
+			}
 		}
 
 		// pPlayerInfo->iClass
@@ -450,7 +463,7 @@ void CNEOScoreBoard::Update()
 
 		// pPlayerInfo->bDead
 		pPlayerInfo->bDead = (false == g_PR->IsAlive(i));
-		if (pPlayerInfo->iTeam == TEAM_JINRAI || pPlayerInfo->iTeam == TEAM_NSF)
+		if (bIsPlaying)
 		{
 			if (bIsImpersonating)
 			{
@@ -464,40 +477,12 @@ void CNEOScoreBoard::Update()
 			}
 		}
 
-		// pPlayerInfo->avatar
-		if (ShowAvatars() && pPlayerInfo->steamID.IsValid())
-		{
-			// See if we already have that avatar in our list
-			int iMapIndex = m_mapAvatarsToImageList.Find(pPlayerInfo->steamID);
-			if (iMapIndex == m_mapAvatarsToImageList.InvalidIndex())
-			{
-				auto *pImage32 = new CAvatarImage;
-				auto *pImage64 = new CAvatarImage;
-				auto *pImage184 = new CAvatarImage;
+		pPlayerInfo->iAvatarIdx = m_iTotalPlayers;
 
-				pImage32->SetAvatarSteamID(pPlayerInfo->steamID, k_EAvatarSize32x32);
-				pImage64->SetAvatarSteamID(pPlayerInfo->steamID, k_EAvatarSize64x64);
-				pImage184->SetAvatarSteamID(pPlayerInfo->steamID, k_EAvatarSize184x184);
-
-				pPlayerInfo->avatar = {
-					.i32Idx = m_pImageList->AddImage(pImage32),
-					.i64Idx = m_pImageList->AddImage(pImage64),
-					.i184Idx = m_pImageList->AddImage(pImage184),
-				};
-
-				m_mapAvatarsToImageList.Insert(pPlayerInfo->steamID, pPlayerInfo->avatar);
-			}
-			else
-			{
-				pPlayerInfo->avatar = m_mapAvatarsToImageList[iMapIndex];
-			}
-		}
-		else
-		{
-			pPlayerInfo->avatar.i32Idx = -1;
-			pPlayerInfo->avatar.i64Idx = -1;
-			pPlayerInfo->avatar.i184Idx = -1;
-		}
+		NeoAvatar *pAvatar = &m_avatars[m_iTotalPlayers];
+		pAvatar->SetSteamID((ShowAvatars() && pPlayerInfo->steamID.IsValid())
+				? pPlayerInfo->steamID : CSteamID{});
+		pAvatar->Fetch(64);
 
 		++m_iTotalPlayers;
 	}
@@ -522,10 +507,7 @@ void CNEOScoreBoard::Update()
 	}, nullptr);
 
 	// NEO JANK (nullsystem): FireGameEvent is unreliable for fetching
-	// hostname and current map so just poll it from ConVar/NEORules instead
-	const ConVarRef cvr_hostname("hostname");
-	g_pVGuiLocalize->ConvertANSIToUnicode(cvr_hostname.GetString(),
-			m_wszHostname, sizeof(m_wszHostname));
+	// current map so just poll it from NEORules instead
 	g_pVGuiLocalize->ConvertANSIToUnicode(NEORules()->MapName(),
 			m_wszMap, sizeof(m_wszMap));
 
@@ -562,15 +544,14 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 	const int iPopupCardPerRowTallButtons = iPopupCardRowTallBase * 2.25f;
 	const int iAvatarOffset = m_uiCtx.iMarginX;
 	const int iAvatarWT = ShowAvatars() ? (iPopupCardPerRowTallAvatarName - (iAvatarOffset * 2)) : 0;
+	const int iLocalPlayerTeam = pLocalPlayer->GetTeamNumber();
+	const bool bLocalPlaying = (iLocalPlayerTeam >= FIRST_GAME_TEAM);
 	const bool bIsTeamplay = NEORules()->IsTeamplay();
-	const bool bShowReadyUp = sv_neo_readyup_lobby.GetBool()
-			&& NEORules()->m_nRoundStatus == NeoRoundStatus::Idle;
+	const bool bShowReadyUp = NEORules()->InReadyUpState();
 	const bool bShowDamageInfo = pLocalPlayer->IsPlayerDead()
 			&& NEORules()->InRoundState()
 			&& g_neoKillerInfos.bHasDmgInfos
-			&& bIsTeamplay
-			&& (pLocalPlayer->GetTeamNumber() == TEAM_JINRAI
-					|| pLocalPlayer->GetTeamNumber() == TEAM_NSF);
+			&& bLocalPlaying;
 	static CrosshairInfo staticXhairInfo = {};
 
 	bool bHasRanklessDog = false;
@@ -597,7 +578,6 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 			? Max(iaTeamTally[TEAM_JINRAI], iaTeamTally[TEAM_NSF])
 			: Ceil2Int((iaTeamTally[TEAM_JINRAI] + iaTeamTally[TEAM_NSF]) / 2.0f);
 	const int iLocalUserID = pLocalPlayer->GetUserID();
-	const int iLocalPlayerTeam = pLocalPlayer->GetTeamNumber();
 
 	int iTies = 0;
 	if (bIsTeamplay)
@@ -697,10 +677,15 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 		// Output all the players in the server
 		for (int iCurTeam = TEAM_UNASSIGNED; iCurTeam < TEAM__TOTAL; ++iCurTeam)
 		{
-			if (iaTeamTally[iCurTeam] <= 0 && iCurTeam <= TEAM_SPECTATOR)
+			if (iCurTeam == TEAM_UNASSIGNED && iaTeamTally[iCurTeam] <= 0)
 			{
 				continue;
 			}
+			else if (iCurTeam == TEAM_SPECTATOR && iaTeamTally[iCurTeam] <= 0 && !m_bSourceTVEnabled)
+			{
+				continue;
+			}
+
 			m_uiCtx.dPanel.wide = (iCurTeam <= TEAM_SPECTATOR)
 					? iRootSubPanelWide
 					: iRootSubPanelWide / 2;
@@ -776,14 +761,16 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 							}
 							if (bShowReadyUp)
 							{
-								V_swprintf_safe(wszText, L"%ls: %d (%d players - %d ready)",
+								V_swprintf_safe(wszText, L"%ls: %d (%d player%ls - %d ready)",
 										wszTeamtag, pTeam->GetRoundsWon(), iaTeamTally[iCurTeam],
+										iaTeamTally[iCurTeam] == 1 ? L"" : L"s",
 										iaTeamReadyTally[iCurTeam]);
 							}
 							else
 							{
-								V_swprintf_safe(wszText, L"%ls: %d (%d players)",
-										wszTeamtag, pTeam->GetRoundsWon(), iaTeamTally[iCurTeam]);
+								V_swprintf_safe(wszText, L"%ls: %d (%d player%ls)",
+										wszTeamtag, pTeam->GetRoundsWon(), iaTeamTally[iCurTeam],
+										iaTeamTally[iCurTeam] == 1 ? L"" : L"s");
 							}
 						}
 					}
@@ -792,8 +779,9 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 						// DM - Print players total on the left side only
 						if (iCurTeam == TEAM_JINRAI)
 						{
-							V_swprintf_safe(wszText, L"Players: %d",
-									iaTeamTally[TEAM_JINRAI] + iaTeamTally[TEAM_NSF]);
+							const int total = iaTeamTally[TEAM_JINRAI] + iaTeamTally[TEAM_NSF];
+							V_swprintf_safe(wszText, L"Player%ls: %d",
+									total == 1 ? L"" : L"s", total);
 						}
 						else
 						{
@@ -801,16 +789,23 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 						}
 					}
 				}
-				else if (TEAM_SPECTATOR == iCurTeam && m_HLTVSpectators > 0)
-				{
-					V_swprintf_safe(wszText, L"%ls + %d HLTV spectators",
-							SZWSZ_NEO_TEAM_STRS[iCurTeam].wszStr, m_HLTVSpectators);
-				}
 				else
 				{
-					V_wcscpy_safe(wszText, SZWSZ_NEO_TEAM_STRS[iCurTeam].wszStr);
+					V_swprintf_safe(wszText, L"%ls (%d player%ls)",
+							SZWSZ_NEO_TEAM_STRS[iCurTeam].wszStr, iaTeamTally[iCurTeam],
+							iaTeamTally[iCurTeam] == 1 ? L"" : L"s");
 				}
 				NeoUI::Label(wszText, true);
+
+				if (TEAM_SPECTATOR == iCurTeam && m_bSourceTVEnabled)
+				{
+					V_swprintf_safe(wszText, L"SourceTV Enabled (%d watching)", m_HLTVSpectators);
+					int x = 0;
+					[[maybe_unused]] int y = 0;
+					vgui::surface()->GetTextSize(m_uiCtx.fonts[m_uiCtx.eFont].hdl, wszText, x, y);
+					vgui::surface()->DrawSetTextPos(m_uiCtx.rWidgetArea.x0 + m_uiCtx.dPanel.wide - x - m_uiCtx.iMarginX, m_uiCtx.rWidgetArea.y0 + m_uiCtx.fonts[m_uiCtx.eFont].iYFontOffset);
+					vgui::surface()->DrawPrintText(wszText, V_wcslen(wszText));
+				}
 
 				NeoUI::Pad(); // Avatar/Dead-indicator
 				NeoUI::Pad(); // Name column
@@ -851,9 +846,10 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 				for (int i = 0; i < m_iTotalPlayers; ++i)
 				{
 					const CNEOScoreBoardPlayer *pPlayerInfo = &m_playersInfo[i];
-					const bool bIsPlaying = (TEAM_JINRAI == pPlayerInfo->iTeam
-							|| TEAM_NSF == pPlayerInfo->iTeam);
+					const NeoAvatar *pAvatar = &m_avatars[pPlayerInfo->iAvatarIdx];
+					const bool bIsPlaying = (pPlayerInfo->iTeam >= FIRST_GAME_TEAM);
 					const bool bIsDMPlaying = false == bIsTeamplay && bIsPlaying;
+					const bool bIsMuted = pPlayerInfo->bMuted && false == pPlayerInfo->bBot;
 					iInPlaying += (bIsPlaying);
 
 					const bool bDMNotThisSide = bIsDMPlaying &&
@@ -868,6 +864,8 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 							&& false == pPlayerInfo->bBot)
 					{
 						m_playerPopup = *pPlayerInfo;
+						m_avatarPopup = *pAvatar;
+						m_avatarPopup.Fetch(184);
 						const bool bHaveFriendReq = (SteamFriends()
 								&& k_EFriendRelationshipRequestInitiator == SteamFriends()->GetFriendRelationship(m_playerPopup.steamID));
 
@@ -907,6 +905,15 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 								m_uiCtx.dPanel.x + m_uiCtx.dPanel.wide,
 								m_uiCtx.dPanel.y + m_uiCtx.iLayoutY + m_uiCtx.layout.iRowTall);
 					}
+					else if (bIsMuted)
+					{
+						vgui::surface()->DrawSetColor(COLOR_MUTE_BG);
+						vgui::surface()->DrawFilledRect(
+								m_uiCtx.dPanel.x,
+								m_uiCtx.dPanel.y + m_uiCtx.iLayoutY,
+								m_uiCtx.dPanel.x + m_uiCtx.dPanel.wide,
+								m_uiCtx.dPanel.y + m_uiCtx.iLayoutY + m_uiCtx.layout.iRowTall);
+					}
 
 					// Ping/BOT
 					if (pPlayerInfo->iPing >= 0)
@@ -925,57 +932,29 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 
 					// Avatar/Dead-indicator
 					NeoUI::Pad();
-					CAvatarImage *pAvatarImg = nullptr;
-					if (ShowAvatars() && pPlayerInfo->avatar.i32Idx >= 0)
+					const bool bValidAvatar = (pAvatar->m_iTextureID > 0);
+					if (bValidAvatar)
 					{
-						// Use higher px image if wanted, otherwise fallback to i32Idx
-						if (pPlayerInfo->avatar.i64Idx >= 0 && IN_BETWEEN_EQ(32, m_uiCtx.irWidgetTall, 64))
-						{
-							pAvatarImg = (CAvatarImage *)(m_pImageList->GetImage(pPlayerInfo->avatar.i64Idx));
-						}
-						else if (pPlayerInfo->avatar.i184Idx >= 0 && m_uiCtx.irWidgetTall > 64)
-						{
-							pAvatarImg = (CAvatarImage *)(m_pImageList->GetImage(pPlayerInfo->avatar.i184Idx));
-						}
-						else
-						{
-							pAvatarImg = (CAvatarImage *)(m_pImageList->GetImage(pPlayerInfo->avatar.i32Idx));
-						}
-
-						if (pAvatarImg)
-						{
-							pAvatarImg->SetPos(m_uiCtx.rWidgetArea.x0, m_uiCtx.rWidgetArea.y0);
-							pAvatarImg->SetSize(m_uiCtx.irWidgetTall, m_uiCtx.irWidgetTall);
-							pAvatarImg->Paint();
-						}
-					}
-					// Voice mute icon - layered over avatar, only do for actual players
-					if (pPlayerInfo->bMuted && false == pPlayerInfo->bBot)
-					{
-						// Slightly redden the avatar
-						if (pAvatarImg)
-						{
-							vgui::surface()->DrawSetColor(100, 0, 0, 75);
-							vgui::surface()->DrawFilledRect(
-									m_uiCtx.rWidgetArea.x0,
-									m_uiCtx.rWidgetArea.y0,
-									m_uiCtx.rWidgetArea.x0 + m_uiCtx.irWidgetTall,
-									m_uiCtx.rWidgetArea.y0 + m_uiCtx.irWidgetTall);
-						}
-						NeoUI::Texture("vgui/hud/voice_mute",
-								m_uiCtx.rWidgetArea.x0,
+						pAvatar->Paint(m_uiCtx.rWidgetArea.x0,
 								m_uiCtx.rWidgetArea.y0,
 								m_uiCtx.irWidgetTall,
-								m_uiCtx.irWidgetTall,
-								"",
-								NeoUI::TEXTUREOPTFLAGS_DONOTCROPTOPANEL);
+								pPlayerInfo->bDead && bIsPlaying);
+					}
+					if (bIsMuted && bValidAvatar)
+					{
+						// Slightly redden the avatar
+						vgui::surface()->DrawSetColor(100, 0, 0, 75);
+						vgui::surface()->DrawFilledRect(
+								m_uiCtx.rWidgetArea.x0,
+								m_uiCtx.rWidgetArea.y0,
+								m_uiCtx.rWidgetArea.x0 + m_uiCtx.irWidgetTall,
+								m_uiCtx.rWidgetArea.y0 + m_uiCtx.irWidgetTall);
 					}
 					if (iCurTeam >= FIRST_GAME_TEAM)
 					{
-						// Darken the avatar if dead or not ready
-						if (pAvatarImg
-								&& (pPlayerInfo->bDead
-									|| (bShowReadyUp && false == pPlayerInfo->bReady)))
+						// Darken the avatar if not ready
+						if (bValidAvatar
+								&& (bShowReadyUp && false == pPlayerInfo->bReady))
 						{
 							vgui::surface()->DrawSetColor(0, 0, 0, 200);
 							vgui::surface()->DrawFilledRect(
@@ -1009,6 +988,28 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 						V_wcscpy_safe(wszText, pPlayerInfo->wszName);
 					}
 					NeoUI::Label(wszText);
+
+					// Voice mute icon - after name, only do for actual players
+					if (bIsMuted)
+					{
+						const auto *pFontI = &m_uiCtx.fonts[m_uiCtx.eFont];
+
+						int iNameWide = 0, iNameTall = 0;
+						vgui::surface()->GetTextSize(pFontI->hdl, wszText, iNameWide, iNameTall);
+
+						const int iMuteIconWH = (m_uiCtx.irWidgetTall * 0.75f);
+						const int iStartX = m_uiCtx.rWidgetArea.x0 + iNameWide + (2 * m_uiCtx.iMarginX);
+						if ((iStartX + iMuteIconWH) < m_uiCtx.rWidgetArea.x1)
+						{
+							NeoUI::Texture("vgui/hud/voice_mute",
+									iStartX,
+									m_uiCtx.rWidgetArea.y0 + ((m_uiCtx.irWidgetTall - iMuteIconWH) / 2.0f),
+									iMuteIconWH,
+									iMuteIconWH,
+									"",
+									NeoUI::TEXTUREOPTFLAGS_DONOTCROPTOPANEL);
+						}
+					}
 
 					if (iCurTeam >= FIRST_GAME_TEAM)
 					{
@@ -1072,17 +1073,12 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 
 		if (NeoUI::BeginPopup(NEOSCOREBOARDPOPUP_CARD))
 		{
-			CAvatarImage *pAvatarImg = nullptr;
-			if (ShowAvatars() && m_playerPopup.avatar.i184Idx >= 0)
+			const bool bValidAvatar = (m_avatarPopup.m_iTextureID > 0);
+			if (bValidAvatar)
 			{
-				pAvatarImg = (CAvatarImage *)(m_pImageList->GetImage(m_playerPopup.avatar.i184Idx));
-			}
-			if (pAvatarImg)
-			{
-				pAvatarImg->SetPos(m_uiCtx.dPanel.x + iAvatarOffset,
-						m_uiCtx.dPanel.y + iAvatarOffset);
-				pAvatarImg->SetSize(iAvatarWT, iAvatarWT);
-				pAvatarImg->Paint();
+				m_avatarPopup.Paint(m_uiCtx.dPanel.x + iAvatarOffset,
+						m_uiCtx.dPanel.y + iAvatarOffset,
+						iAvatarWT);
 			}
 
 			NeoUI::SetPerRowLayout(1, nullptr, iPopupCardPerRowTallAvatarName);
@@ -1090,7 +1086,7 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 			NeoUI::Pad();
 
 			vgui::surface()->DrawSetTextPos(
-					m_uiCtx.dPanel.x + iAvatarOffset + (pAvatarImg ? (iAvatarWT + iAvatarOffset) : 0),
+					m_uiCtx.dPanel.x + iAvatarOffset + (bValidAvatar ? (iAvatarWT + iAvatarOffset) : 0),
 					m_uiCtx.dPanel.y + iAvatarOffset);
 			if (m_playerPopup.wszClantag[0])
 			{
@@ -1101,7 +1097,7 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 				const auto *pFontI = &m_uiCtx.fonts[m_uiCtx.eFont];
 				const int iClantagTall = vgui::surface()->GetFontTall(pFontI->hdl);
 				vgui::surface()->DrawSetTextPos(
-						m_uiCtx.dPanel.x + iAvatarOffset + (pAvatarImg ? (iAvatarWT + iAvatarOffset) : 0),
+						m_uiCtx.dPanel.x + iAvatarOffset + (bValidAvatar ? (iAvatarWT + iAvatarOffset) : 0),
 						m_uiCtx.dPanel.y + iAvatarOffset + iClantagTall + iAvatarOffset);
 			}
 			NeoUI::SwapFont(NeoUI::FONT_NTLARGE);
@@ -1216,7 +1212,7 @@ void CNEOScoreBoard::OnMainLoop(const NeoUI::Mode eMode)
 
 				if (m_playerPopup.iUserID == iLocalUserID)
 				{
-					if (bShowReadyUp)
+					if (bShowReadyUp && bLocalPlaying)
 					{
 						if (NeoUI::ButtonTexture(
 									m_playerPopup.bReady

@@ -2,10 +2,36 @@
 #include "neo_player.h"
 #include "bot/neo_bot.h"
 #include "bot/behavior/neo_bot_grenade_throw_smoke.h"
-#include "bot/neo_bot_path_compute.h"
+#include "neo_smokelineofsightblocker.h"
 #include "weapon_neobasecombatweapon.h"
 
-#include "nav_pathfind.h"
+namespace
+{
+bool IsActiveSmoke( CBaseEntity *pSmoke )
+{
+	return pSmoke && pSmoke->IsSolid() && !pSmoke->IsMarkedForDeletion();
+}
+
+bool IsObservedActiveSmoke( CNEOBot *me, CBaseEntity *pSmoke )
+{
+	return IsActiveSmoke( pSmoke ) &&
+		( pSmoke->CollisionProp()->IsPointInBounds( me->GetAbsOrigin() ) ||
+			me->FVisible( pSmoke->GetAbsOrigin(), MASK_VISIBLE ) );
+}
+
+bool IsPointInObservedSmoke( CNEOBot *me, const Vector &vecPoint )
+{
+	CBaseEntity *pSmoke = nullptr;
+	while ( ( pSmoke = gEntList.FindEntityByClassname( pSmoke, SMOKELINEOFSIGHTBLOCKER_ENTITYNAME ) ) )
+	{
+		if ( pSmoke->CollisionProp()->IsPointInBounds( vecPoint ) && IsObservedActiveSmoke( me, pSmoke ) )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
 
 CNEOBotGrenadeThrowSmoke::CNEOBotGrenadeThrowSmoke( CNEOBaseCombatWeapon *pWeapon, const CKnownEntity *threat )
 	: CNEOBotGrenadeThrow( pWeapon, threat )
@@ -29,7 +55,7 @@ CNEOBotGrenadeThrow::ThrowTargetResult CNEOBotGrenadeThrowSmoke::UpdateGrenadeTa
 	
 	if (m_vecTarget == vec3_invalid)
 	{
-		const Vector& vecThrowTarget = FindEmergencePointAlongPath(me, me->GetAbsOrigin(), m_vecThreatLastKnownPos);
+		const Vector vecThrowTarget = me->FindVisibleThrowPointNear( m_vecThreatLastKnownPos );
 
 		if (vecThrowTarget != vec3_invalid)
 		{
@@ -43,6 +69,11 @@ CNEOBotGrenadeThrow::ThrowTargetResult CNEOBotGrenadeThrowSmoke::UpdateGrenadeTa
 	}
 	
 	Assert( m_vecTarget != vec3_invalid );
+	// A cloud observed while aiming can already cover the target.
+	if ( IsPointInObservedSmoke( me, m_vecTarget ) )
+	{
+		return THROW_TARGET_CANCEL;
+	}
 	return THROW_TARGET_READY;
 }
 

@@ -84,6 +84,9 @@ public:
 class CNEOGhostCapturePoint;
 class CNEO_Player;
 class CWeaponGhost;
+class CNEOBotCtgLoneWolf;
+class CNEOBotCtgLoneWolfAmbush;
+class CNEOBotCtgLoneWolfSeek;
 class CNEOBotSeekAndDestroy;
 class CNEO_KOTHMaster;
 
@@ -122,13 +125,22 @@ enum NeoGameType {
 	NEO_GAME_TYPE_EMT,
 	NEO_GAME_TYPE_TUT,
 	NEO_GAME_TYPE_JGR,
+	NEO_GAME_TYPE_ATK,
 	NEO_GAME_TYPE_KOTH,
 
 	NEO_GAME_TYPE__TOTAL // Number of game types
 };
 
-struct NeoGameTypeSettings;
+struct NeoGameTypeSettings {
+	const char* gameTypeName;
+	bool respawns;
+	bool neoRulesThink;
+	bool changeTeamClassLoadoutWhenAlive;
+	bool comp;
+	bool capPrevent;
+};
 
+extern const NeoGameTypeSettings NEO_GAME_TYPE_SETTINGS[NEO_GAME_TYPE__TOTAL];
 extern const SZWSZTexts NEO_GAME_TYPE_DESC_STRS[NEO_GAME_TYPE__TOTAL];
 
 enum NeoRoundStatus {
@@ -150,6 +162,7 @@ enum NeoWinReason {
 	NEO_VICTORY_VIP_ELIMINATION,
 	NEO_VICTORY_TEAM_ELIMINATION,
 	NEO_VICTORY_TIMEOUT_WIN_BY_NUMBERS,
+	NEO_VICTORY_ATK_TIMEOUT,
 	NEO_VICTORY_POINTS,
 	NEO_VICTORY_FORFEIT,
 	NEO_VICTORY_STALEMATE, // Not actually a victory
@@ -177,6 +190,9 @@ enum NeoHudElements : NEO_HUD_BITS_UNDERLYING_TYPE {
 	NEO_HUD_ELEMENT_SCOREBOARD = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 14),
 	NEO_HUD_ELEMENT_PLAYER_PING = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 15),
 	NEO_HUD_ELEMENT_WORLDPOS_MARKER_ENT = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 16),
+	NEO_HUD_ELEMENT_SPECTATOR_OVERLAY = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 17),
+	NEO_HUD_ELEMENT_PLACE_NAME = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 18),
+	NEO_HUD_ELEMENT_WALKING_INDICATOR = (static_cast<NEO_HUD_BITS_UNDERLYING_TYPE>(1) << 19),
 };
 
 enum NeoSpectateEvent {
@@ -239,7 +255,10 @@ public:
 #endif
 
 	virtual int GetGameType(void) OVERRIDE;
-	int GetHiddenHudElements();
+
+	int GetHiddenHudElements() const { return m_iHiddenHudElements; }
+	void SetHiddenHudElements(int bits);
+
 	int GetForcedTeam();
 	int GetForcedClass();
 	int GetForcedSkin();
@@ -289,6 +308,11 @@ public:
 
 	void ResetGhostCapPoints();
 
+#ifdef GAME_DLL
+	// Nearest active capture zone that iTeam can deliver the ghost to, or VECTOR_INVALID_WAYPOINT if none
+	Vector GetNearestGhostCapPoint(const int iTeam, const Vector &vecFrom) const;
+#endif
+
 	void SetGameRelatedVars();
 	void ResetTDM();
 	void ResetGhost();
@@ -307,8 +331,10 @@ public:
 
 	virtual bool CheckGameOver(void) OVERRIDE;
 
+	void CheckOvertime();
+
 	float GetRoundRemainingTime() const;
-	float GetCTGOverTime() const;
+	float GetOverTime(NeoGameType eGameType) const;
 	float GetRoundAccumulatedTime() const;
 #ifdef GAME_DLL
 	float MirrorDamageMultiplier() const;
@@ -345,12 +371,17 @@ public:
 	void CheckChatCommand(CNEO_Player *pNeoPlayer, const char *pSzChat);
 	ReadyPlayers FetchReadyPlayers() const;
 	CUtlHashtable<AccountID_t> m_readyAccIDs;
-	bool m_bIgnoreOverThreshold = false;
+	bool m_bForceLive = false;
 	bool ReadyUpPlayerIsReady(CNEO_Player *pNeoPlayer) const;
 
 	void CheckGameType();
 	void CheckGameConfig();
 	void StartNextRound();
+	void RoundTimeout();
+	bool RoundTimeoutTDM();
+	bool RoundTimeoutDM();
+	bool RoundTimeoutJGR();
+	bool RoundTimeoutATK();
 
 	virtual const char* GetChatFormat(bool bTeamOnly, CBasePlayer* pPlayer) OVERRIDE;
 	virtual const char* GetChatPrefix(bool bTeamOnly, CBasePlayer* pPlayer) OVERRIDE { return ""; } // handled by GetChatFormat
@@ -377,6 +408,7 @@ public:
 	const Vector& GetJuggernautMarkerPos() const;
 	bool IsJuggernautLocked() const;
 
+	bool IsReadyUpEnabled() const;
 	bool InReadyUpState() const;
 	bool InRoundState() const;
 #ifdef GAME_DLL
@@ -408,6 +440,8 @@ public:
 	inline void SetRoundNumber(const int iNewVal) { m_iRoundNumber.Set(iNewVal); }
     inline int roundNumber() const { return m_iRoundNumber; }
     inline bool roundNumberIsEven() const { return (roundNumber() % 2 == 0); }
+	int GetAttackingTeam() const;
+	int GetDefendingTeam() const;
 
 #ifdef GLOWS_ENABLE
 	void GetTeamGlowColor(int teamNumber, float &r, float &g, float &b)
@@ -512,12 +546,12 @@ private:
 	float m_flJuggernautDeathTime = 0.0f;
 	int m_iLastJuggernautTeam = TEAM_INVALID;
 	
-	// For looking up capture zone locations
-	friend class CNEOBotCtgCarrier;
-	friend class CNEOBotCtgEscort;
+	// For looking up the ghost
 	friend class CNEOBotCtgLoneWolf;
+	friend class CNEOBotCtgLoneWolfAmbush;
+	friend class CNEOBotCtgLoneWolfSeek;
+	friend class CNEOBotTacticalMonitor;
 
-	friend class CNEOBotSeekAndDestroy;
 	CUtlVector<int> m_pGhostCaps;
 	CWeaponGhost *m_pGhost = nullptr;
 	CNEO_Player *m_pVIP = nullptr;
@@ -612,8 +646,10 @@ public:
 		int iRoundNumber;
 		int iRoundsWonJinrai;
 		int iRoundsWonNSF;
+		int iGhostSpawnEntIdx;
 	};
 	NeoRestore m_iNextRestore = {};
+	int m_iGhostSpawnEntIdx = -1;
 #endif
 };
 

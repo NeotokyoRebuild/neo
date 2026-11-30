@@ -39,10 +39,38 @@ extern ConVar sv_neo_spec_replace_player_min_exp;
 #define NEO_ASSAULT_SPRINT_MODIFIER 1.6
 #define NEO_SUPPORT_SPRINT_MODIFIER 1.35 // Redundant, but for future usecases
 
+constexpr float NEO_Min(float a, float b) { return a < b ? a : b; }
+
+// The slowest any class sprints. Support cannot sprint today, but its modifier is defined for future use, so it
+// is counted. Anything that must stay under every sprint, such as a footstep rule, compares against this
+static constexpr float NEO_MIN_SPRINT_MODIFIER =
+	NEO_Min(NEO_Min(NEO_RECON_SPRINT_MODIFIER, NEO_ASSAULT_SPRINT_MODIFIER), NEO_SUPPORT_SPRINT_MODIFIER);
+static_assert(NEO_MIN_SPRINT_MODIFIER > 1.f, "Sprinting must be faster than running");
+
 // Aim Modifier
 #define NEO_AIM_MODIFIER 0.6
 // Crouch/Walk Modifier
 #define NEO_CROUCH_WALK_MODIFIER 0.75
+
+// Footsteps: the SDK plays crouched steps at 65% volume
+#define NEO_FS_CROUCH_VOLUME_SCALE 0.65f
+
+// Held step: the first audible step after pressing crouch, walk or aim waits until the player settles or lets go
+enum NeoFootstepHeldState
+{
+	NEO_FS_HELD_NONE = 0,
+	NEO_FS_HELD_ARMED,	// Crouch, walk or aim pressed, the next audible step is held
+	NEO_FS_HELD_HELD,		// A step is held back
+	NEO_FS_HELD_DROPPED,	// The held step was dropped, but plays if the key is released soon after
+};
+
+// Keys that start a silent movement mode, see CNEO_Player::GetSilentMoveKeys
+enum NeoFootstepSilentMoveKey
+{
+	NEO_FS_SILENT_MOVE_KEY_CROUCH = (1 << 0),
+	NEO_FS_SILENT_MOVE_KEY_WALK = (1 << 1),
+	NEO_FS_SILENT_MOVE_KEY_AIM = (1 << 2),
+};
 
 
 // Movement Calculations
@@ -165,9 +193,12 @@ COMPILE_TIME_ASSERT(NEO_ASSAULT_CROUCH_SPEED == NEO_VIP_CROUCH_SPEED);
 #define NEO_ASSAULT_CROUCH_JUMP_HEIGHT 53.0f
 #define NEO_SUPPORT_CROUCH_JUMP_HEIGHT 47.0f
 #define NEO_JUGGERNAUT_CROUCH_JUMP_HEIGHT 63.4f
-// To ensure bots can safely clear obstacles, we apply a safety buffer (NEO_BOT_JUMP_HEIGHT_BUFFER)
-// when checking traverseability, by subtracting it from these theoretical max heights.
-#define NEO_BOT_JUMP_HEIGHT_BUFFER 7.0f
+// To ensure bots can safely clear obstacles, we apply a safety buffer when checking traverseability,
+// by subtracting it from these theoretical max heights. Juggernaut uses the default; VIP uses Assault's.
+#define NEO_BOT_JUMP_HEIGHT_BUFFER 4.0f
+#define NEO_BOT_RECON_JUMP_HEIGHT_BUFFER NEO_BOT_JUMP_HEIGHT_BUFFER
+#define NEO_BOT_ASSAULT_JUMP_HEIGHT_BUFFER ( NEO_BOT_JUMP_HEIGHT_BUFFER + 1.0f )
+#define NEO_BOT_SUPPORT_JUMP_HEIGHT_BUFFER NEO_BOT_JUMP_HEIGHT_BUFFER
 
 // END OF NEO MOVEMENT DEFINITIONS
 //////////////////////////////////////////////////////
@@ -176,10 +207,6 @@ COMPILE_TIME_ASSERT(NEO_ASSAULT_CROUCH_SPEED == NEO_VIP_CROUCH_SPEED);
 #define CLOAK_AUX_COST 1.0f
 #define MIN_CLOAK_AUX 0.1f
 #define SPRINT_START_MIN (2.0f)
-
-// Original NT allows chaining superjumps up ramps,
-// so leaving this zeroed for enabling movement tricks.
-#define SUPER_JMP_DELAY_BETWEEN_JUMPS 0
 
 // NEO Activities
 #define ACT_NEO_ATTACK ACT_RANGE_ATTACK1
@@ -259,6 +286,7 @@ static_assert(NEO_ZOOM_SPEED != 0.0f, "Divide by zero");
 #define COLOR_NEO_GREEN Color(154, 255, 154, 255)
 #define COLOR_NEO_ORANGE Color(243, 190, 52, 255)
 #define COLOR_NEO_WHITE Color(218, 217, 213, 255)
+#define COLOR_NEO_WHITE_STR "218 217 213 255"
 
 class CNEO_Player;
 class CNEOBaseCombatWeapon;
@@ -316,19 +344,23 @@ void UpdatePingCommands(CNEO_Player* player, const Vector& pingPos);
 
 struct AttackersTotals
 {
-	int dealtDmgs;
-	int dealtHits;
-	int takenDmgs;
-	int takenHits;
-
-	void operator+=(const AttackersTotals &other)
-	{
-		dealtDmgs += other.dealtDmgs;
-		dealtHits += other.dealtHits;
-		takenDmgs += other.takenDmgs;
-		takenHits += other.takenHits;
-	}
+	int iUserID;
+	int iDealtDmgs;
+	int iDealtHits;
+	int iTakenDmgs;
+	int iTakenHits;
 };
+
+enum ENEOCompactMsgFlag_ : unsigned char
+{
+	NEO_COMPACT_MSG_FLAG_NIL = 0,
+	NEO_COMPACT_MSG_FLAG_DMGS = (1 << 0),
+	NEO_COMPACT_MSG_FLAG_HITS = (1 << 1),
+	NEO_COMPACT_MSG_FLAG_EXTRA = (1 << 2),
+};
+
+typedef unsigned char ENEOCompactMsgFlag;
+
 
 [[deprecated]] void KillerLineStr(char* killByLine, const int killByLineMax,
 	CNEO_Player* neoAttacker, const CNEO_Player* neoVictim, const char* killedWith = "");
@@ -414,5 +446,7 @@ static constexpr const SZWSZTexts SZWSZ_NEO_TEAM_STRS[TEAM__TOTAL] = {
 };
 
 #define NEO_GAME_NAME "NEOTOKYO;REBUILD"
+
+static constexpr const int WEP_NAME_MAXSTRLEN = 32;
 
 #endif // NEO_PLAYER_SHARED_H

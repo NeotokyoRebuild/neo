@@ -31,6 +31,35 @@ ConVar NextBotAllowGapJumping( "nb_allow_gap_jumping", "1", FCVAR_CHEAT );
 
 ConVar NextBotDebugClimbing( "nb_debug_climbing", "0", FCVAR_CHEAT );
 
+#ifdef NEO
+// How far from its feet a bot that landed looks for a nav area, the range UpdateLastKnownArea() searches
+static const float LANDING_NAV_AREA_RANGE = 50.0f;
+// A climb onto a ladder's wall cap takes the mesh's link at most this many times a path segment,
+// then is left to the ledge search: a bot that lands back at the launch point would otherwise jump on every landing
+static const int LADDER_CAP_LAUNCHES = 3;
+
+// A bot part way down a drop stands within this range of the drop's column (its top and landing share x and y);
+// the caller already holds a bot that is not stuck to 25 u of the top, so this range matters for a stuck one
+static constexpr float DROP_COLUMN_RANGE = 50.0f;
+
+// Fell-off re-paths this many times in a row,
+static constexpr int FELL_OFF_LOOP_REPEATS = 3;
+// each within this many seconds of the last,
+static constexpr float FELL_OFF_LOOP_TIME = 2.0f;
+// with the feet moved less than this, are a loop the stuck monitor has to see
+static constexpr float FELL_OFF_LOOP_RANGE = 8.0f;
+
+// A re-path from the goal recheck can lead back into the same prop, so once the recheck has acted,
+// a goal within this range of the one it acted on,
+static constexpr float RECHECK_SAME_GOAL_RANGE = 16.0f;
+// or feet within this range of where the bot stood (a re-path can alternate between waypoints a few units apart),
+static constexpr float RECHECK_SAME_FEET_RANGE = 32.0f;
+// is left alone this long after each action,
+static constexpr float RECHECK_HOLD_TIME = 3.0f;
+// and after this many actions is left to the stuck monitor
+static constexpr int RECHECK_MAX_ACTIONS = 2;
+#endif
+
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -49,6 +78,21 @@ PathFollower::PathFollower( void )
 
 	// was 10.0f for L4D - need a better solution here (MSB 5/15/09)
 	m_goalTolerance = 25.0f;
+
+#ifdef NEO
+	m_wasOnGround = true;
+	m_capClimbGoal = NULL;
+	m_capLaunches = 0;
+
+	m_fellOffFeet = vec3_invalid;
+	m_fellOffTime = 0.0f;
+	m_fellOffCount = 0;
+
+	m_recheckGoalPos = vec3_invalid;
+	m_recheckFeetPos = vec3_invalid;
+	m_recheckCount = 0;
+	m_recheckHoldTimer.Invalidate();
+#endif
 }
 
 
@@ -93,6 +137,10 @@ void PathFollower::Invalidate( void )
 	m_avoidTimer.Invalidate();
 	m_waitTimer.Invalidate();
 	m_hindrance = NULL;
+
+#ifdef NEO
+	m_pathObstacles.Reset();
+#endif
 }
 
 
@@ -105,6 +153,14 @@ void PathFollower::OnPathChanged( INextBot *bot, Path::ResultType result )
 	// start from the beginning
 	m_goal = FirstSegment();
 	m_result = result;
+
+#ifdef NEO
+	m_pathObstacles.Reset();
+
+	// a new path reuses the segments' storage, so a launch count kept by segment starts over
+	m_capClimbGoal = NULL;
+	m_capLaunches = 0;
+#endif
 }
 
 
@@ -179,6 +235,15 @@ bool PathFollower::IsAtGoal( INextBot *bot ) const
 				// reached goal
 				return true;
 			}
+
+#ifdef NEO
+			// a bot that walked off past the top of the drop has started its fall,
+			// so steer for the landing instead of back toward the edge behind it
+			if ( !mover->IsOnGround() && DotProduct2D( toGoal.AsVector2D(), current->forward.AsVector2D() ) < 0.0f )
+			{
+				return true;
+			}
+#endif
 		}
 				
 		/// @todo: it is possible to fall into a bad place and get stuck - should move back onto the path
@@ -464,6 +529,19 @@ bool PathFollower::CheckProgress( INextBot *bot )
 {
 	ILocomotion *mover = bot->GetLocomotionInterface();
 
+#ifdef NEO
+	// a path recomputed in mid-air starts from the area the bot jumped from, so its goal is the take-off behind it:
+	// while the bot is still jumping the gap, or once it stands on the landing's area, head for the landing instead
+	if ( m_goal->type == JUMP_OVER_GAP )
+	{
+		const Path::Segment *landing = NextSegment( m_goal );
+		if ( landing && ( mover->IsJumpingAcrossGap() || bot->GetEntity()->GetLastKnownArea() == landing->area ) )
+		{
+			m_goal = landing;
+		}
+	}
+#endif
+
 	// skip nearby goal points that are redundant to smooth path following motion
 	const Path::Segment *pSkipToGoal = NULL;
 	if ( m_minLookAheadRange > 0.0f )
@@ -474,6 +552,13 @@ bool PathFollower::CheckProgress( INextBot *bot )
 		{
 			if ( ( pSkipToGoal->pos - myFeet ).IsLengthLessThan( m_minLookAheadRange ) )
 			{
+#ifdef NEO
+				if ( pSkipToGoal->area && pSkipToGoal->area->HasAttributes( NAV_MESH_PRECISE ) )
+				{
+					// don't skip segments or take shortcuts in a PRECISE area
+					break;
+				}
+#endif
 				// goal is too close - step to next segment
 				const Path::Segment *nextSegment = NextSegment( pSkipToGoal );
 
@@ -527,6 +612,14 @@ bool PathFollower::CheckProgress( INextBot *bot )
 		// iterate to next segment of the path
 		const Path::Segment *nextSegment = pSkipToGoal ? pSkipToGoal : NextSegment( m_goal );
 
+#ifdef NEO
+		// a drop's landing lies straight below its top, so it is behind a bot already falling past the top
+		if ( !pSkipToGoal && m_goal->type == DROP_DOWN && !mover->IsOnGround() && nextSegment && NextSegment( nextSegment ) )
+		{
+			nextSegment = NextSegment( nextSegment );
+		}
+#endif
+
 		if ( nextSegment == NULL )
 		{
 			// must be on ground to complete the path
@@ -564,6 +657,204 @@ bool PathFollower::CheckProgress( INextBot *bot )
 
 	return true;
 }
+
+
+#ifdef NEO
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Return true if we stand off the path, more than a step below it:
+ * we walked or were pushed off a ledge the path does not drop from,
+ * and the path cannot be followed from here
+ */
+bool PathFollower::HasFallenBelowPath( INextBot *bot ) const
+{
+	// a planned drop, gap jump, climb or ladder moves us off the path line on purpose
+	if ( m_goal->type != ON_GROUND )
+	{
+		return false;
+	}
+
+	ILocomotion *mover = bot->GetLocomotionInterface();
+	if ( mover->IsClimbingOrJumping() || mover->IsUsingLadder() )
+	{
+		return false;
+	}
+
+	const CNavArea *area = bot->GetEntity()->GetLastKnownArea();
+	if ( !area )
+	{
+		return false;
+	}
+
+	// standing on an area of the path is on the path, whatever height its line runs at
+	const Vector &feet = mover->GetFeet();
+	if ( area->GetZ( feet ) - feet.z <= mover->GetStepHeight() )
+	{
+		for ( const Segment *s = FirstSegment(); s; s = NextSegment( s ) )
+		{
+			if ( s->area == area )
+			{
+				return false;
+			}
+		}
+	}
+
+	MoveCursorToClosestPosition( feet );
+	return GetCursorData().pos.z - feet.z > mover->GetStepHeight();
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Return true if a nav area lies near the bot's feet. Off the mesh its last known area is still
+ * the one it fell from, and a path from there is the one it cannot follow
+ */
+static bool IsNearNavMesh( INextBot *bot )
+{
+	return TheNavMesh->GetNearestNavArea( bot->GetEntity(), GETNAVAREA_CHECK_GROUND | GETNAVAREA_CHECK_LOS, LANDING_NAV_AREA_RANGE ) != NULL;
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Called when our goal is high above us: return true if it is a drop's top and we are in the drop's column
+ * above its landing, falling down the drop or stopped on a ledge part way down it with no nav area.
+ * The stock check traces from the feet to the landing on a diagonal that hits a ledge's rim, so trace level instead
+ */
+bool PathFollower::IsPartWayDownDrop( INextBot *bot, const Segment *landing ) const
+{
+	if ( m_goal->type != DROP_DOWN || !landing )
+	{
+		return false;
+	}
+
+	ILocomotion *mover = bot->GetLocomotionInterface();
+	const Vector &feet = mover->GetFeet();
+	if ( feet.z < landing->pos.z + mover->GetStepHeight() )
+	{
+		return false;
+	}
+
+	if ( !( landing->pos - feet ).AsVector2D().IsLengthLessThan( DROP_COLUMN_RANGE ) )
+	{
+		return false;
+	}
+
+	// a bot on a nav area part way down stands on a ledge wide enough to plan from, so it re-paths from there
+	if ( TheNavMesh->GetNavArea( feet, mover->GetStepHeight() ) )
+	{
+		return false;
+	}
+
+	const Vector landingLevel( landing->pos.x, landing->pos.y, feet.z );
+	return mover->IsPotentiallyTraversable( feet, landingLevel );
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Return the goal an off-path bot should steer at, or NULL to re-path. The path may have skipped ahead
+ * to a goal that was clear from where the bot was then, but a bot pushed off its path keeps steering at it
+ * from wherever it ends up, and the straight line from there can run into a wall or a prop
+ */
+static const Path::Segment *FindWalkableGoal( INextBot *bot, const Path *path, const Path::Segment *goal, float goalTolerance )
+{
+	ILocomotion *mover = bot->GetLocomotionInterface();
+	if ( goal->type != Path::ON_GROUND || goal->ladder || !mover->IsOnGround() || mover->IsClimbingOrJumping() )
+	{
+		return goal;
+	}
+
+	// on the goal's area or the one before it, the bot is still on the line the path planned
+	const CNavArea *myArea = bot->GetEntity()->GetLastKnownArea();
+	const Path::Segment *prior = path->PriorSegment( goal );
+	if ( !myArea || myArea == goal->area || ( prior && myArea == prior->area ) )
+	{
+		return goal;
+	}
+
+	const Vector &feet = mover->GetFeet();
+	if ( mover->IsPotentiallyTraversable( feet, goal->pos ) )
+	{
+		return goal;
+	}
+
+	// back up to the nearest earlier waypoint still walkable from here, but not back over a ladder, climb or drop,
+	// and not to the first segment, which IsAtGoal treats as already passed
+	for ( const Path::Segment *seg = prior; seg && path->PriorSegment( seg ) && seg->type == Path::ON_GROUND && !seg->ladder; seg = path->PriorSegment( seg ) )
+	{
+		if ( !mover->IsPotentiallyTraversable( feet, seg->pos ) || mover->HasPotentialGap( feet, seg->pos ) )
+		{
+			continue;
+		}
+
+		// a waypoint the bot already stands at would hand it straight back the blocked goal, so re-path instead
+		const Vector2D toSeg = ( seg->pos - feet ).AsVector2D();
+		return toSeg.IsLengthLessThan( goalTolerance ) ? NULL : seg;
+	}
+
+	return NULL;
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Count this fell-off re-path, and return true if it is one of a run that left us where we were,
+ * because each re-path handed back a path we cannot follow from here
+ */
+bool PathFollower::CountFellOffRepath( INextBot *bot )
+{
+	const Vector &feet = bot->GetLocomotionInterface()->GetFeet();
+	const bool isRepeat = ( feet - m_fellOffFeet ).IsLengthLessThan( FELL_OFF_LOOP_RANGE ) &&
+		gpGlobals->curtime - m_fellOffTime < FELL_OFF_LOOP_TIME;
+
+	m_fellOffCount = isRepeat ? m_fellOffCount + 1 : 1;
+	m_fellOffTime = gpGlobals->curtime;
+	if ( !isRepeat )
+	{
+		m_fellOffFeet = feet;
+	}
+
+	return m_fellOffCount >= FELL_OFF_LOOP_REPEATS;
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Check that an off-path bot can still walk to its goal, and back the goal up or re-path when it cannot.
+ * Return false if the path was invalidated for a re-path
+ */
+bool PathFollower::RecheckGoal( INextBot *bot )
+{
+	const Vector &feet = bot->GetLocomotionInterface()->GetFeet();
+	const bool isRepeat = ( m_goal->pos - m_recheckGoalPos ).IsLengthLessThan( RECHECK_SAME_GOAL_RANGE ) ||
+		( feet - m_recheckFeetPos ).IsLengthLessThan( RECHECK_SAME_FEET_RANGE );
+	if ( isRepeat && ( m_recheckCount >= RECHECK_MAX_ACTIONS || !m_recheckHoldTimer.IsElapsed() ) )
+	{
+		return true;
+	}
+
+	const Segment *walkableGoal = FindWalkableGoal( bot, this, m_goal, m_goalTolerance );
+	if ( walkableGoal == m_goal )
+	{
+		return true;
+	}
+
+	m_recheckCount = isRepeat ? m_recheckCount + 1 : 1;
+	m_recheckGoalPos = m_goal->pos;
+	m_recheckFeetPos = feet;
+	m_recheckHoldTimer.Start( RECHECK_HOLD_TIME );
+
+	if ( !walkableGoal )
+	{
+		Invalidate();
+		return false;
+	}
+
+	m_goal = walkableGoal;
+	return true;
+}
+#endif
 
 
 //--------------------------------------------------------------------------------------------------------------
@@ -610,6 +901,19 @@ void PathFollower::Update( INextBot *bot )
 		// goal reached
 		return;
 	}
+
+#ifdef NEO
+	// look ahead for breakables and walk around props in the way, which the nav mesh does not know about,
+	// heading for the path segment past them rather than turning back for a goal the detour went around
+	m_pathObstacles.Update( bot, *this );
+	const Path::Segment *detourPathGoal = m_pathObstacles.GetPathGoal();
+	if ( detourPathGoal )
+	{
+		m_goal = detourPathGoal;
+	}
+
+	const bool isDetouring = m_pathObstacles.IsDetouring();
+#endif
 
 	// use the direction towards the goal as 'forward' direction
 	Vector forward = m_goal->pos - mover->GetFeet();
@@ -666,8 +970,15 @@ void PathFollower::Update( INextBot *bot )
 		NDebugOverlay::Line( mover->GetFeet(), mover->GetFeet() + axisSize * left, 0, 0, 255, true, 0.1f );
 	}
 
+#ifdef NEO
+	// a detour crosses only walkable floor, and the prop it goes around is no ledge to climb
+	const bool shouldClimb = !isDetouring;
+#else
+	const bool shouldClimb = true;
+#endif
+
 	// climb up ledges
-	if ( !Climbing( bot, m_goal, forward, left, goalRange ) )
+	if ( shouldClimb && !Climbing( bot, m_goal, forward, left, goalRange ) )
 	{
 		// a failed climb could mean an invalid path
 		if ( !IsValid() )
@@ -685,6 +996,43 @@ void PathFollower::Update( INextBot *bot )
 		return;
 	}
 	
+#ifdef NEO
+	// a bot that walks or is pushed off a ledge keeps a path it cannot follow from below,
+	// so re-path on landing instead of pressing on until the stuck monitor fires
+	const bool isOnGround = mover->IsOnGround();
+	const bool hasJustLanded = isOnGround && !m_wasOnGround;
+	m_wasOnGround = isOnGround;
+
+	// a bot that skipped a drop's landing in the air can come down on a ledge part way down,
+	// so aim for the top of the drop again instead of the path past the landing it missed
+	const Path::Segment *landing = hasJustLanded ? PriorSegment( m_goal ) : NULL;
+	const Path::Segment *dropTop = landing ? PriorSegment( landing ) : NULL;
+	const float feetZ = mover->GetFeet().z;
+	if ( dropTop && dropTop->type == DROP_DOWN && feetZ > landing->pos.z + mover->GetStepHeight() && feetZ < dropTop->pos.z - mover->GetStepHeight() )
+	{
+		m_goal = dropTop;
+	}
+
+	if ( hasJustLanded && HasFallenBelowPath( bot ) && IsNearNavMesh( bot ) )
+	{
+		mover->GetBot()->OnMoveToFailure( this, FAIL_FELL_OFF );
+
+		// don't invalidate if OnMoveToFailure just recomputed a new path
+		if ( GetAge() > 0.0f )
+		{
+			Invalidate();
+		}
+
+		if ( bot->IsDebugging( NEXTBOT_PATH ) )
+		{
+			DevMsg( "PathFollower: OnMoveToFailure( FAIL_FELL_OFF ) because we landed below the path\n" );
+		}
+
+		mover->ClearStuckStatus( "Landed below path" );
+		return;
+	}
+#endif
+
 	// if our movement goal is high above us, we must have fallen
 	CNavArea *myArea = bot->GetEntity()->GetLastKnownArea();
 	bool isOnStairs = ( myArea && myArea->HasAttributes( NAV_MESH_STAIRS ) );
@@ -702,7 +1050,14 @@ void PathFollower::Update( INextBot *bot )
 
 			// check if we can reach the next segment, in case this was a "jump down" situation
 			const Path::Segment *next = NextSegment( m_goal );
-			if ( mover->IsStuck() || !next || ( next->pos.z - mover->GetFeet().z > mover->GetMaxJumpHeight() ) || !mover->IsPotentiallyTraversable( mover->GetFeet(), next->pos ) )
+#ifdef NEO
+			// part way down a drop, keep the drop's top as the goal and steer at it,
+			// which walks us off the ledge over the landing
+			const bool keepDropGoal = IsPartWayDownDrop( bot, next );
+#else
+			const bool keepDropGoal = false;
+#endif
+			if ( !keepDropGoal && ( mover->IsStuck() || !next || ( next->pos.z - mover->GetFeet().z > mover->GetMaxJumpHeight() ) || !mover->IsPotentiallyTraversable( mover->GetFeet(), next->pos ) ) )
 			{
 				// the next node is too high, too - we really did fall off the path
 				mover->GetBot()->OnMoveToFailure( this, FAIL_FELL_OFF );
@@ -719,15 +1074,39 @@ void PathFollower::Update( INextBot *bot )
 				}
 
 				// reset stuck status since we're (likely) repathing anyways. otherwise, we could be stuck in a loop here and not move
+#ifdef NEO
+				// unless the re-paths keep handing back the same path and we have not moved, so let the stuck monitor see it
+				if ( !CountFellOffRepath( bot ) )
+				{
+					mover->ClearStuckStatus( "Fell off path" );
+				}
+#else
 				mover->ClearStuckStatus( "Fell off path" );
+#endif
 
 				return;
 			}
 		}
 	}
 
+#ifdef NEO
+	// on Avoid()'s cadence, an off-path bot whose goal is blocked backs it up or re-paths,
+	// except while it detours around a prop: the detour's goal lies past the prop on purpose
+	if ( !isDetouring && m_avoidTimer.IsElapsed() && !RecheckGoal( bot ) )
+	{
+		return;
+	}
+#endif
+
 
 	Vector goalPos = m_goal->pos;
+
+#ifdef NEO
+	if ( isDetouring )
+	{
+		goalPos = m_pathObstacles.GetMoveGoal();
+	}
+#endif
 
 	// avoid small obstacles
 	forward = goalPos - mover->GetFeet();
@@ -1136,6 +1515,27 @@ bool PathFollower::FindClimbLedge( INextBot *bot, Vector startTracePos, Vector l
 #endif // _DEBUG
 
 
+#ifdef NEO
+//--------------------------------------------------------------------------------------------------------------
+// The area after the goal when it is a ladder top less than a hull deep along the approach, else NULL:
+// the ledge search cannot find such an area (not the dismount's IsNarrowLanding(), which asks whether a bot can stand on it)
+const CNavArea *PathFollower::LadderCapAhead( INextBot *bot ) const
+{
+	// an area a ladder goes down from is that ladder's top
+	const Segment *afterClimb = NextSegment( m_goal );
+	if ( !afterClimb || !afterClimb->area || afterClimb->area->GetLadders( CNavLadder::LADDER_DOWN )->Count() == 0 )
+	{
+		return NULL;
+	}
+
+	// the depth is the area's axis-aligned size along the approach's dominant axis
+	const CNavArea *cap = afterClimb->area;
+	const Vector toLedge = cap->GetCenter() - bot->GetLocomotionInterface()->GetFeet();
+	const float flDepth = ( fabsf( toLedge.x ) > fabsf( toLedge.y ) ) ? cap->GetSizeX() : cap->GetSizeY();
+	return ( flDepth < bot->GetBodyInterface()->GetHullWidth() ) ? cap : NULL;
+}
+#endif
+
 //--------------------------------------------------------------------------------------------------------------
 /**
  * Climb up ledges
@@ -1201,6 +1601,34 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 		return false;
 	}
 
+#ifdef NEO
+	// The ledge search below looks for a ledge's floor a full look-ahead past its wall and misses a wall cap,
+	// so at the launch point of a climb onto one, take the mesh's climb link as the authoritative branch does
+	const CNavArea *cap = ( m_goal->type == CLIMB_UP ) ? LadderCapAhead( bot ) : NULL;
+	if ( cap && m_goal != m_capClimbGoal )
+	{
+		m_capClimbGoal = m_goal;
+		m_capLaunches = 0;
+	}
+
+	if ( cap && m_capLaunches < LADDER_CAP_LAUNCHES
+		&& ( m_goal->pos - mover->GetFeet() ).AsVector2D().IsLengthLessThan( body->GetHullWidth() ) )
+	{
+		// the authoritative branch's lines, repeated to leave that branch untouched
+		Vector nearClimbGoal;
+		cap->GetClosestPointOnArea( mover->GetFeet(), &nearClimbGoal );
+
+		climbDirection = nearClimbGoal - mover->GetFeet();
+		climbDirection.z = 0.0f;
+		climbDirection.NormalizeInPlace();
+
+		if ( mover->ClimbUpToLedge( nearClimbGoal, climbDirection, NULL ) )
+		{
+			++m_capLaunches;
+			return true;
+		}
+	}
+#endif
 
 	// If we're approaching a CLIMB_UP link, save off the height delta for it, and trust the nav *just* enough
 	// to climb up to that ledge and only that ledge.  We keep as large a tolerance as possible, to trust

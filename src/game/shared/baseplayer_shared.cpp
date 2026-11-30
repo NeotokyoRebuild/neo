@@ -536,13 +536,28 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 {
 	bool bWalking;
 	float fvol;
+#ifndef NEO
 	Vector knee;
+#endif
 	Vector feet;
+#ifndef NEO
 	float height;
+#endif
 	float speed;
 	float velrun;
+#ifndef NEO
 	float velwalk;
+#endif
 	int	fLadder;
+
+#ifdef NEO
+	CNEO_Player *pNeoPlayer = assert_cast<CNEO_Player*>(this);
+	pNeoPlayer->UpdateFootstepAverageVelocity();
+	pNeoPlayer->UpdateFootstepLanding();
+	const bool bSilent = !pNeoPlayer->IsMakingFootstepSounds(&velrun, &speed, &fLadder);
+	pNeoPlayer->UpdateHeldStep(!bSilent, psurface, vecOrigin);
+#endif
+
 
 	if ( m_flStepSoundTime > 0 )
 	{
@@ -555,15 +570,16 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 
 	if ( m_flStepSoundTime > 0 )
 		return;
-
-	if ( GetFlags() & (FL_FROZEN|FL_ATCONTROLS))
-		return;
-	
 #ifdef NEO
-	auto neoPlayer = static_cast<CNEO_Player*>(this);
-	if (neoPlayer->GetNeoFlags() & NEO_FL_FREEZETIME)
+	pNeoPlayer->OnFootstepDecided();
+	// Off the ground the step timer waits at zero, as in the SDK, so the step lands on the tick the player does
+	if ( !fLadder && !( GetFlags() & FL_ONGROUND ) && GetWaterLevel() == WL_NotInWater )
 		return;
 #endif
+
+#ifndef NEO
+	if ( GetFlags() & (FL_FROZEN|FL_ATCONTROLS))
+		return;
 
 	if ( GetMoveType() == MOVETYPE_NOCLIP || GetMoveType() == MOVETYPE_OBSERVER )
 		return;
@@ -581,11 +597,7 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 
 	bool onground = ( GetFlags() & FL_ONGROUND );
 	bool movingalongground = ( groundspeed > 0.0001f );
-#ifdef NEO
-	const bool moving_fast_enough = speed >= 50.f; // Support crouched with a supa7 aimed in has a speed of 55.f
-#else
 	bool moving_fast_enough =  ( speed >= velwalk );
-#endif // NEO
 
 #ifdef PORTAL
 	// In Portal we MUST play footstep sounds even when the player is moving very slowly
@@ -602,18 +614,24 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 
 //	MoveHelper()->PlayerSetAnimation( PLAYER_WALK );
 
+#endif
+	bWalking = speed < velrun;	
 #ifdef NEO
-	bWalking = speed < velrun && !neoPlayer->IsSprinting();
+	const bool bLoudStep = pNeoPlayer->IsLoudFootstep();
 #else
-	bWalking = speed < velrun;		
-#endif // NEO
+	const bool bLoudStep = !bWalking;
+#endif
+#ifndef NEO
 
 	VectorCopy( vecOrigin, knee );
+#endif // NEO
 	VectorCopy( vecOrigin, feet );
+#ifndef NEO
 
 	height = GetPlayerMaxs()[ 2 ] - GetPlayerMins()[ 2 ];
 
 	knee[2] = vecOrigin[2] + 0.2 * height;
+#endif
 
 	// find out what we're stepping in or on...
 	if ( fLadder )
@@ -648,7 +666,7 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 	else if ( GetWaterLevel() == WL_Feet )
 	{
 		psurface = physprops->GetSurfaceData( physprops->GetSurfaceIndex( "water" ) );
-		fvol = bWalking ? 0.2 : 0.5;
+		fvol = bLoudStep ? 0.5 : 0.2;
 
 		SetStepSoundTime( STEPSOUNDTIME_WATER_FOOT, bWalking );
 	}
@@ -659,6 +677,9 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 
 		SetStepSoundTime( STEPSOUNDTIME_NORMAL, bWalking );
 
+#ifdef NEO
+		fvol = pNeoPlayer->GetSurfaceStepVolume(psurface, bLoudStep);
+#else
 		switch ( psurface->game.material )
 		{
 		default:
@@ -690,31 +711,27 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 			fvol = bWalking ? 0.2 : 0.5;
 			break;
 		}
+#endif
 	}
 
 #ifdef NEO
-	// Changing movement direction, looking around, wall-running accelerate the player. Threshold should be lower than regular speed, but higher than walk/aim speed
-	constexpr float SILENT_THRESHOLD_GRACE = 0.7f;
-#endif //NEO
+	// can't return earlier because of the plentiful side-effects above
+	if (bSilent)
+		return;
+#endif
 	// play the sound
 	// 65% volume if ducking
 	if ( GetFlags() & FL_DUCKING )
 	{
+#ifdef NEO
+		fvol *= NEO_FS_CROUCH_VOLUME_SCALE;
+#else
 		fvol *= 0.65;
-#ifdef NEO
-		if ((neoPlayer->IsInAim() || neoPlayer->IsWalking()) && speed <= (neoPlayer->GetCrouchSpeed() * SILENT_THRESHOLD_GRACE))
-		{
-			return;
-		}
-#endif // NEO
+#endif
 	}
 #ifdef NEO
-
-	else if ((neoPlayer->IsInAim() || neoPlayer->IsWalking()) && speed <= (neoPlayer->GetNormSpeed() * SILENT_THRESHOLD_GRACE))
-	{
+	if (pNeoPlayer->HoldStep(psurface, feet))
 		return;
-	}
-
 #endif
 	PlayStepSound( feet, psurface, fvol, false );
 }
@@ -828,6 +845,9 @@ void CBasePlayer::UpdateButtonState( int nUserCmdButtonMask )
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CBasePlayer::GetStepSoundVelocities( float *velwalk, float *velrun )
+#ifdef NEO
+	const
+#endif
 {
 	// UNDONE: need defined numbers for run, walk, crouch, crouch run velocities!!!!	
 	if ( ( GetFlags() & FL_DUCKING) || ( GetMoveType() == MOVETYPE_LADDER ) )
@@ -2121,6 +2141,9 @@ void CBasePlayer::UpdateUnderwaterState( void )
 #ifndef CLIENT_DLL
 			if ( m_iHealth > 0 && IsAlive() )
 			{
+#ifdef NEO
+				if (assert_cast<CNEO_Player*>(this)->IsMakingFootstepSounds())
+#endif
 				EmitSound( "Player.Wade" );
 			}
 #endif
@@ -2133,6 +2156,9 @@ void CBasePlayer::UpdateUnderwaterState( void )
 		// player enter water sound
 		if (GetWaterType() == CONTENTS_WATER)
 		{
+#ifdef NEO
+			if (assert_cast<CNEO_Player*>(this)->IsMakingFootstepSounds())
+#endif
 			EmitSound( "Player.Wade" );
 		}
 #endif

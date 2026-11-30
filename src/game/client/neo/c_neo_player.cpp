@@ -48,7 +48,7 @@
 #include "rendertexture.h"
 #include "ivieweffects.h"
 #include "iachievementmgr.h"
-#include "c_neo_killer_infos.h"
+#include "c_neo_killer_damage_infos.h"
 #include <vgui/ILocalize.h>
 #include <tier3.h>
 
@@ -88,25 +88,20 @@ IMPLEMENT_CLIENTCLASS_DT(C_NEO_Player, DT_NEO_Player, CNEO_Player)
 	RecvPropBool(RECVINFO(m_bInThermOpticCamo)),
 	RecvPropBool(RECVINFO(m_bLastTickInThermOpticCamo)),
 	RecvPropBool(RECVINFO(m_bInVision)),
-	RecvPropBool(RECVINFO(m_bHasBeenAirborneForTooLongToSuperJump)),
 	RecvPropBool(RECVINFO(m_bInAim)),
 	RecvPropBool(RECVINFO(m_bIneligibleForLoadoutPick)),
 	RecvPropBool(RECVINFO(m_bCarryingGhost)),
 
 	RecvPropTime(RECVINFO(m_flCamoAuxLastTime)),
-	RecvPropInt(RECVINFO(m_nVisionLastTick)),
+	RecvPropTime(RECVINFO(m_flVisionLastTime)),
 	RecvPropTime(RECVINFO(m_flJumpLastTime)),
 	RecvPropTime(RECVINFO(m_flNextPingTime)),
 
-	RecvPropArray(RecvPropInt(RECVINFO(m_rfAttackersScores[0])), m_rfAttackersScores),
-	RecvPropArray(RecvPropFloat(RECVINFO(m_rfAttackersAccumlator[0])), m_rfAttackersAccumlator),
-	RecvPropArray(RecvPropInt(RECVINFO(m_rfAttackersHits[0])), m_rfAttackersHits),
 	RecvPropArray(RecvPropVector(RECVINFO(m_vLastPingByStar[0])), m_vLastPingByStar),
 
 	RecvPropInt(RECVINFO(m_NeoFlags)),
 	RecvPropString(RECVINFO(m_szNeoName)),
 	RecvPropString(RECVINFO(m_szNeoClantag)),
-	RecvPropString(RECVINFO(m_szNeoCrosshair)),
 	RecvPropInt(RECVINFO(m_szNameDupePos)),
 	RecvPropBool(RECVINFO(m_bClientWantNeoName)),
 
@@ -117,10 +112,6 @@ IMPLEMENT_CLIENTCLASS_DT(C_NEO_Player, DT_NEO_Player, CNEO_Player)
 END_RECV_TABLE()
 
 BEGIN_PREDICTION_DATA(C_NEO_Player)
-	DEFINE_PRED_ARRAY(m_rfAttackersScores, FIELD_INTEGER, MAX_PLAYERS_ARRAY_SAFE, FTYPEDESC_INSENDTABLE),
-	DEFINE_PRED_ARRAY(m_rfAttackersAccumlator, FIELD_FLOAT, MAX_PLAYERS_ARRAY_SAFE, FTYPEDESC_INSENDTABLE),
-	DEFINE_PRED_ARRAY(m_rfAttackersHits, FIELD_INTEGER, MAX_PLAYERS_ARRAY_SAFE, FTYPEDESC_INSENDTABLE),
-
 	DEFINE_PRED_FIELD_TOL(m_flCamoAuxLastTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, TD_MSECTOLERANCE),
 	
 	DEFINE_PRED_FIELD(m_bInThermOpticCamo, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
@@ -128,11 +119,19 @@ BEGIN_PREDICTION_DATA(C_NEO_Player)
 	DEFINE_PRED_FIELD(m_bInAim, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bInLean, FIELD_INTEGER, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bInVision, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
-	DEFINE_PRED_FIELD(m_bHasBeenAirborneForTooLongToSuperJump, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 
-	DEFINE_PRED_FIELD(m_nVisionLastTick, FIELD_INTEGER, FTYPEDESC_INSENDTABLE),
+	DEFINE_PRED_FIELD_TOL(m_flVisionLastTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, TD_MSECTOLERANCE),
 	DEFINE_PRED_FIELD_TOL(m_flJumpLastTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, TD_MSECTOLERANCE),
 	DEFINE_PRED_FIELD_TOL(m_flNextPingTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, TD_MSECTOLERANCE),
+	DEFINE_FIELD(m_iHeldStep, FIELD_INTEGER),
+	DEFINE_FIELD(m_nHeldStepKeysDown, FIELD_INTEGER),
+	DEFINE_FIELD(m_nHeldStepArmedKeys, FIELD_INTEGER),
+	DEFINE_FIELD(m_flHeldStepQuietTime, FIELD_FLOAT),
+	DEFINE_FIELD(m_flHeldStepDropTime, FIELD_FLOAT),
+	DEFINE_FIELD(m_flHeldStepWindow, FIELD_FLOAT),
+	DEFINE_FIELD(m_flFootstepAirTime, FIELD_FLOAT),
+	DEFINE_FIELD(m_bFootstepLanding, FIELD_BOOLEAN),
+	DEFINE_FIELD(m_vecFootstepAvgVelocity, FIELD_VECTOR),
 END_PREDICTION_DATA()
 
 static void __MsgFunc_IdleRespawnShowMenu(bf_read &)
@@ -158,6 +157,13 @@ static void __MsgFunc_AchievementMark(bf_read &msg)
 }
 USER_MESSAGE_REGISTER(AchievementMark);
 
+void __MsgFunc_AimPunch(bf_read& msg)
+{
+	float amount = msg.ReadFloat();
+	C_NEO_Player::GetLocalNEOPlayer()->AimPunch(amount);
+}
+USER_MESSAGE_REGISTER(AimPunch);
+
 ConVar cl_drawhud_quickinfo("cl_drawhud_quickinfo", "0", 0,
 	"Whether to display HL2 style ammo/health info near crosshair.",
 	true, 0.0f, true, 1.0f);
@@ -177,7 +183,8 @@ class NeoLoadoutMenu_Cb : public ICommandCallback
 public:
 	virtual void CommandCallback(const CCommand& command)
 	{
-		if (engine->IsPlayingDemo() || NEORules()->GetForcedWeapon() >= 0)
+		if (!engine->IsInGame() || engine->IsLevelMainMenuBackground() ||
+			engine->IsPlayingDemo() || NEORules()->GetForcedWeapon() >= 0)
 		{
 			return;
 		}
@@ -268,7 +275,8 @@ class NeoClassMenu_Cb : public ICommandCallback
 public:
 	virtual void CommandCallback(const CCommand& command)
 	{
-		if (engine->IsPlayingDemo() || NEORules()->GetForcedClass() >= 0)
+		if (!engine->IsInGame() || engine->IsLevelMainMenuBackground() ||
+			engine->IsPlayingDemo() || NEORules()->GetForcedClass() >= 0)
 		{
 			return;
 		}
@@ -354,7 +362,8 @@ class NeoTeamMenu_Cb : public ICommandCallback
 public:
 	virtual void CommandCallback( const CCommand &command )
 	{
-		if (engine->IsPlayingDemo() || NEORules()->GetForcedTeam() >= 0)
+		if (!engine->IsInGame() || engine->IsLevelMainMenuBackground() ||
+			engine->IsPlayingDemo() || NEORules()->GetForcedTeam() >= 0)
 		{
 			return;
 		}
@@ -451,34 +460,30 @@ C_NEO_Player::C_NEO_Player()
 	m_iNeoStar = NEO_DEFAULT_STAR;
 	V_memset(m_szNeoName.GetForModify(), 0, sizeof(m_szNeoName));
 	V_memset(m_szNeoClantag.GetForModify(), 0, sizeof(m_szNeoClantag));
-	V_memset(m_szNeoCrosshair.GetForModify(), 0, sizeof(m_szNeoCrosshair));
 
 	m_iLoadoutWepChoice = NEORules()->GetForcedWeapon() >= 0 ? NEORules()->GetForcedWeapon() : 0;
 	m_iNextSpawnClassChoice = NEO_CLASS_RANDOM;
 	m_iXP.GetForModify() = 0;
 
 	m_bInThermOpticCamo = m_bInVision = false;
-	m_bHasBeenAirborneForTooLongToSuperJump = false;
 	m_bInAim = false;
 	m_bCarryingGhost = false;
 	m_bIneligibleForLoadoutPick = false;
 	m_bInLean = NEO_LEAN_NONE;
 
 	m_flCamoAuxLastTime = 0;
-	m_nVisionLastTick = 0;
-	m_flLastAirborneJumpOkTime = 0;
-	m_flLastSuperJumpTime = 0;
+	m_flVisionLastTime = 0;
 
 	m_bFirstAliveTick = true;
 	m_bFirstDeathTick = true;
 	m_bPreviouslyReloading = false;
 	m_bLastTickInThermOpticCamo = false;
-	m_bIsAllowedToToggleVision = false;
 	m_bSpecRefreshedStates = false;
 
 	m_flTocFactor = 0.15f;
 
 	memset(m_szNeoNameWDupeIdx, 0, sizeof(m_szNeoNameWDupeIdx));
+	ClearLocalPlayerDmgReports();
 	m_szNameDupePos = 0;
 }
 
@@ -516,44 +521,6 @@ void C_NEO_Player::CheckThermOpticButtons()
 	}
 }
 
-void C_NEO_Player::CheckVisionButtons()
-{
-	if (!m_bIsAllowedToToggleVision)
-	{
-		return;
-	}
-
-	if (m_afButtonPressed & IN_VISION)
-	{
-		if (IsAlive())
-		{
-			m_bIsAllowedToToggleVision = false;
-
-			m_bInVision = !m_bInVision;
-
-			if (m_bInVision)
-			{
-				DevMsg("Playing sound at :%f\n", gpGlobals->curtime);
-
-				C_RecipientFilter filter;
-				filter.AddRecipient(this);
-				filter.MakeReliable();
-				filter.UsePredictionRules();
-
-				EmitSound_t params;
-				params.m_bEmitCloseCaption = false;
-				params.m_pOrigin = &GetAbsOrigin();
-				params.m_nChannel = CHAN_ITEM;
-				params.m_nFlags |= SND_DO_NOT_OVERWRITE_EXISTING_ON_CHANNEL;
-				static int visionToggle = CBaseEntity::PrecacheScriptSound("NeoPlayer.VisionOn");
-				params.m_hSoundScriptHandle = visionToggle;
-
-				EmitSound(filter, entindex(), params);
-			}
-		}
-	}
-}
-
 void C_NEO_Player::CheckLeanButtons()
 {
 	if (!IsAlive() || GetFlags() & FL_FROZEN)
@@ -570,15 +537,6 @@ void C_NEO_Player::CheckLeanButtons()
 	{
 		m_bInLean = NEO_LEAN_RIGHT;
 	}
-}
-
-int C_NEO_Player::GetAttackersScores(const int attackerIdx) const
-{
-	if (NEORules()->GetGameType() == NEO_GAME_TYPE_DM || NEORules()->GetGameType() == NEO_GAME_TYPE_TDM)
-	{
-		return m_rfAttackersScores.Get(attackerIdx);
-	}
-	return m_rfAttackersScores.Get(attackerIdx);
 }
 
 const char *C_NEO_Player::GetNeoClantag() const
@@ -647,11 +605,6 @@ const char *C_NEO_Player::GetNeoPlayerName() const
 bool C_NEO_Player::ClientWantNeoName() const
 {
 	return m_bClientWantNeoName;
-}
-
-int C_NEO_Player::GetAttackerHits(const int attackerIdx) const
-{
-	return m_rfAttackersHits.Get(attackerIdx);
 }
 
 ConVar cl_neo_hud_health_mode("cl_neo_hud_health_mode", "1", FCVAR_ARCHIVE,
@@ -900,7 +853,9 @@ void C_NEO_Player::CalculateSpeed(void)
 {
 	float speed = GetNormSpeed();
 
-	if (auto pNeoWep = static_cast<CNEOBaseCombatWeapon*>(GetActiveWeapon()))
+	// C_BasePlayer::GetActiveWeapon returns the observer target's weapon while spectating in eye.
+	// The server only ever scales by this player's own weapon, so read that one to keep m_flMaxspeed predicted.
+	if (auto pNeoWep = assert_cast<CNEOBaseCombatWeapon*>(C_BaseCombatCharacter::GetActiveWeapon()))
 	{
 		speed *= pNeoWep->GetSpeedScale();
 	}
@@ -1127,6 +1082,8 @@ void C_NEO_Player::PreThink( void )
 	CheckVisionButtons();
 	CheckPingButton(this);
 
+	ApplyAimPunch();
+
 	if (m_bInThermOpticCamo)
 	{
 		if (m_flCamoAuxLastTime == 0)
@@ -1207,6 +1164,8 @@ void C_NEO_Player::PreThink( void )
 			CLocalPlayerFilter filter;
 			enginesound->SetPlayerDSP(filter, 0, true);
 
+			ClearLocalPlayerDmgReports();
+
 			// Reset the cache of other players crosshair data on spawning in
 			if (CHudCrosshair *crosshair = GET_HUDELEMENT(CHudCrosshair))
 			{
@@ -1225,40 +1184,6 @@ void C_NEO_Player::PreThink( void )
 	if ((IsAlive() && !(GetFlags() & FL_FROZEN)) || m_vecLean != vec3_origin)
 	{
 		Lean();
-	}
-
-	// Eek. See rationale for this thing in CNEO_Player::PreThink
-	if (IsAirborne())
-	{
-		m_flLastAirborneJumpOkTime = gpGlobals->curtime;
-		const float deltaTime = gpGlobals->curtime - m_flLastAirborneJumpOkTime;
-		const float leeway = 0.5f;
-		if (deltaTime > leeway)
-		{
-			m_bHasBeenAirborneForTooLongToSuperJump = false;
-			m_flLastAirborneJumpOkTime = gpGlobals->curtime;
-		}
-		else
-		{
-			m_bHasBeenAirborneForTooLongToSuperJump = true;
-		}
-	}
-	else
-	{
-		m_bHasBeenAirborneForTooLongToSuperJump = false;
-	}
-
-	if (m_iNeoClass == NEO_CLASS_RECON && 
-		(m_afButtonPressed & IN_JUMP) && (m_nButtons & IN_SPEED) && 
-		IsAllowedToSuperJump())
-	{
-		SuitPower_Drain(SUPER_JMP_COST);
-		bool forward = m_nButtons & IN_FORWARD;
-		bool backward = m_nButtons & IN_BACK;
-		if (forward xor backward)
-		{
-			SuperJump();
-		}
 	}
 
 	if (auto *indicator = GET_HUDELEMENT(CNEOHud_GameEvent))
@@ -1523,73 +1448,6 @@ void C_NEO_Player::UpdateGlowEffects(int iNewTeam)
 }
 #endif // GLOWS_ENABLE
 
-bool C_NEO_Player::IsAllowedToSuperJump(void)
-{
-	if (!IsSprinting())
-		return false;
-
-	if (IsCarryingGhost())
-		return false;
-
-	if (GetMoveParent())
-		return false;
-
-	if (IsPlayerUnderwater())
-		return false;
-
-	// Can't superjump whilst airborne (although it is kind of cool)
-	if (m_bHasBeenAirborneForTooLongToSuperJump)
-		return false;
-
-	// Only superjump if we have a reasonable jump direction in mind
-	// NEO TODO (Rain): should we support sideways superjumping?
-	if ((m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT)) == 0)
-	{
-		return false;
-	}
-
-	// The suit check is for prediction only, actual power drain happens serverside
-	if (m_HL2Local.m_flSuitPower < SUPER_JMP_COST)
-		return false;
-
-	if (SUPER_JMP_DELAY_BETWEEN_JUMPS > 0)
-	{
-		m_flLastSuperJumpTime = gpGlobals->curtime;
-		const float deltaTime = gpGlobals->curtime - m_flLastSuperJumpTime;
-		if (deltaTime > SUPER_JMP_DELAY_BETWEEN_JUMPS)
-			return false;
-
-		m_flLastSuperJumpTime = gpGlobals->curtime;
-	}
-
-	return true;
-}
-
-// This is applied for prediction purposes. It should match CNEO_Player's method.
-void C_NEO_Player::SuperJump(void)
-{
-	Vector forward;
-	AngleVectors(EyeAngles(), &forward);
-
-	// We don't give an upwards boost aside from regular jump
-	forward.z = 0;
-
-	// Flip direction if jumping backwards
-	if (m_nButtons & IN_BACK)
-	{
-		forward = -forward;
-	}
-
-	float boostIntensity = GetPlayerMaxSpeed();
-	if (m_nButtons & (IN_MOVELEFT | IN_MOVERIGHT))
-	{
-		constexpr float sideWaysNerf = 0.70710678118; // 1 / sqrt(2);
-		boostIntensity *= sideWaysNerf;
-	}
-
-	ApplyAbsVelocityImpulse(forward * boostIntensity);
-}
-
 float C_NEO_Player::CloakPower_CurrentVisualPercentage(void) const
 {
 	const float cloakPowerRounded = roundf(m_HL2Local.m_cloakPower);
@@ -1608,27 +1466,18 @@ float C_NEO_Player::CloakPower_CurrentVisualPercentage(void) const
 void C_NEO_Player::Spawn( void )
 {
 	BaseClass::Spawn();
+	FixupOnGroundFlag();
 
 	m_bLastTickInThermOpticCamo = m_bInThermOpticCamo = false;
 	m_flCamoAuxLastTime = 0;
 
 	m_bInVision = false;
-	m_nVisionLastTick = 0;
+	m_flVisionLastTime = 0;
 	m_bInLean = NEO_LEAN_NONE;
 
-	static_assert(_ARRAYSIZE(m_rfAttackersScores) == MAX_PLAYERS_ARRAY_SAFE);
-	static_assert(_ARRAYSIZE(m_rfAttackersAccumlator) == MAX_PLAYERS_ARRAY_SAFE);
-	static_assert(_ARRAYSIZE(m_rfAttackersHits) == MAX_PLAYERS_ARRAY_SAFE);
-	for (int i = 0; i < MAX_PLAYERS_ARRAY_SAFE; ++i)
-	{
-		m_rfAttackersScores.GetForModify(i) = 0;
-		m_rfAttackersAccumlator.GetForModify(i) = 0.0f;
-		m_rfAttackersHits.GetForModify(i) = 0;
-	}
-	V_memset(m_rfNeoPlayerIdxsKilledByLocal, 0, sizeof(m_rfNeoPlayerIdxsKilledByLocal));
+	ClearLocalPlayerDmgReports();
 
 	Weapon_SetZoom(false);
-
 
 	SetViewOffset(VEC_VIEW_NEOSCALE(this));
 
@@ -1932,8 +1781,8 @@ void C_NEO_Player::PlayCloakSound(void)
 	params.m_bEmitCloseCaption = false;
 	params.m_hSoundScriptHandle = (m_bInThermOpticCamo ? tocOn : tocOff);
 	params.m_pOrigin = &GetAbsOrigin();
-	params.m_nChannel = CHAN_VOICE;
-
+	params.m_nChannel = CHAN_VOICE; // NEO TODO (Adam) This doesn't change the channel this sound is played on, set correct channel in sound script
+	
 	EmitSound(filter, entindex(), params);
 }
 
@@ -1951,23 +1800,6 @@ void C_NEO_Player::SetCloakState(bool state)
 			(weapon->*setShadowState)(EF_NOSHADOW);
 		}
 	}
-}
-
-void C_NEO_Player::PreDataUpdate(DataUpdateType_t updateType)
-{
-	if (updateType == DATA_UPDATE_DATATABLE_CHANGED)
-	{
-		if (gpGlobals->tickcount - m_nVisionLastTick < TIME_TO_TICKS(0.1f))
-		{
-			return;
-		}
-		else
-		{
-			m_bIsAllowedToToggleVision = true;
-		}
-	}
-
-	BaseClass::PreDataUpdate(updateType);
 }
 
 // NEO NOTE (Rain): doesn't seem to be implemented at all clientside?
@@ -2024,6 +1856,10 @@ void __MsgFunc_CSpectatorTakeoverPlayer(bf_read &msg)
 		// Save for later in C_NEO_Player::OnDataChanged
 		pSpectatorTakingOver->m_hSpectatorTakeoverPlayerTarget = pPlayerTakeoverTarget;
 		pSpectatorTakingOver->m_bCopyOverTakeoverPlayerDetails = true;
+		if (pSpectatorTakingOver->IsLocalPlayer())
+		{
+			NeoAllKDReportsClear();
+		}
 	}
 }
 
@@ -2060,12 +1896,9 @@ void C_NEO_Player::CSpectatorTakeoverPlayerUpdate(C_NEO_Player* pPlayerTakeoverT
 	m_bInLean = pPlayerTakeoverTarget->m_bInLean;
 
 	m_flCamoAuxLastTime = pPlayerTakeoverTarget->m_flCamoAuxLastTime;
-	m_nVisionLastTick = pPlayerTakeoverTarget->m_nVisionLastTick;
-	m_flLastAirborneJumpOkTime = pPlayerTakeoverTarget->m_flLastAirborneJumpOkTime;
-	m_flLastSuperJumpTime = pPlayerTakeoverTarget->m_flLastSuperJumpTime;
+	m_flVisionLastTime = pPlayerTakeoverTarget->m_flVisionLastTime;
 	m_bPreviouslyReloading = pPlayerTakeoverTarget->m_bPreviouslyReloading;
 	m_bLastTickInThermOpticCamo = pPlayerTakeoverTarget->m_bLastTickInThermOpticCamo;
-	m_bIsAllowedToToggleVision = pPlayerTakeoverTarget->m_bIsAllowedToToggleVision;
 	m_flTocFactor = pPlayerTakeoverTarget->m_flTocFactor;
 
 	pPlayerTakeoverTarget->SnatchModelInstance(this);
@@ -2163,4 +1996,64 @@ void C_NEO_Player::PlayerUse()
 			engine->ExecuteClientCmd(VarArgs("useplayer %i", pTargetPlayer->entindex()));
 		}
 	}
+}
+
+void C_NEO_Player::ClearLocalPlayerDmgReports()
+{
+	if (IsLocalPlayer())
+	{
+		NeoAllKDReportsClear();
+	}
+}
+
+// Formula borrowed from CGameMovement::DecayPunchAngle
+extern ConVar sv_neo_aimpunch_damping;
+extern ConVar sv_neo_aimpunch_spring_constant;
+extern ConVar sv_neo_aimpunch_force;
+extern ConVar sv_neo_aimpunch_max;
+
+void C_NEO_Player::AimPunch(float amount)
+{
+	m_flAimPunchVel = amount * sv_neo_aimpunch_force.GetFloat();
+}
+
+void C_NEO_Player::ApplyAimPunch()
+{
+	if (!prediction->IsFirstTimePredicted())
+	{
+		return;
+	}
+
+	if (abs(m_flAimPunchVel) < 0.001f && abs(m_flAimPunchCurrent) < 0.001f)
+	{
+		m_flAimPunchVel = 0.0f;
+		m_flAimPunchCurrent = 0.0f;
+		return;
+	}
+
+	const float oldAimPunch = m_flAimPunchCurrent;
+	m_flAimPunchCurrent += m_flAimPunchVel * gpGlobals->frametime;
+	if (abs(m_flAimPunchCurrent) > sv_neo_aimpunch_max.GetFloat())
+	{
+		m_flAimPunchCurrent = clamp(m_flAimPunchCurrent, -sv_neo_aimpunch_max.GetFloat(), sv_neo_aimpunch_max.GetFloat());
+		m_flAimPunchVel = 0.0f;
+	}
+
+	QAngle viewAngles;
+	engine->GetViewAngles(viewAngles);
+	viewAngles.x += m_flAimPunchCurrent - oldAimPunch;
+	engine->SetViewAngles(viewAngles);
+
+	float damping = 1 - (sv_neo_aimpunch_damping.GetFloat() * gpGlobals->frametime);
+
+	if ( damping < 0 )
+	{
+		damping = 0;
+	}
+	m_flAimPunchVel *= damping;
+
+	// torsional spring
+	float springForceMagnitude = sv_neo_aimpunch_spring_constant.GetFloat() * gpGlobals->frametime;
+	springForceMagnitude = clamp(springForceMagnitude, 0.f, 2.f );
+	m_flAimPunchVel -= m_flAimPunchCurrent * springForceMagnitude;
 }

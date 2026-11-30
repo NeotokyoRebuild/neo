@@ -2,7 +2,10 @@
 
 #include "tier0/dbg.h"
 #include "tier0/commonmacros.h"
+#include "convar.h"
 #include "neo_misc.h"
+
+extern ConVar sv_neo_ignore_wep_xp_limit;
 
 namespace CNEOWeaponLoadout {
 
@@ -103,6 +106,20 @@ int GetNumberOfLoadoutWeapons(const int rank, const int classType)
 		Assert(false);
 	}
 	return amount;
+}
+
+ConVar sv_neo_wep_xp_override("sv_neo_wep_xp_override", "", FCVAR_CHEAT | FCVAR_REPLICATED,
+	"Override the effective XP used for weapon eligibility checks, or empty to disable. Negative values are allowed.");
+
+int GetEffectiveXP(const int actualXP)
+{
+	if (sv_neo_ignore_wep_xp_limit.GetBool())
+	{
+		// Treat as max rank so every XP-gated weapon is eligible
+		return XP_LIEUTENANT;
+	}
+	// Empty means disabled, since negative XP is a valid value to test with
+	return (sv_neo_wep_xp_override.GetString()[0] != '\0') ? sv_neo_wep_xp_override.GetInt() : actualXP;
 }
 
 } // namespace CNEOWeaponLoadout

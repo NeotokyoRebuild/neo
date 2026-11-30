@@ -5,6 +5,7 @@
 #include "neo_bot_vision.h"
 #include "neo_bot_body.h"
 #include "neo_bot_locomotion.h"
+#include "neo_bot_suppressive_fire.h"
 #include "neo_bot_path_cost.h"
 #include "neo_player.h"
 #include "neo_bot_squad.h"
@@ -22,12 +23,24 @@
 class CNEOBotActionPoint;
 class CNEOBotGenerator;
 class CNEOBot;
+class CWeaponGhost;
 
 extern ConVar hl2_normspeed;
 
 extern void BotGenerateAndWearItem(CNEO_Player* pBot, const char* itemName);
 
 extern int Bot_GetTeamByName(const char* string);
+
+// ATK uses the same ghost objective as CTG, with the clock running for defenders.
+inline bool IsGhostGameType()
+{
+	return NEORules()->GetGameType() == NEO_GAME_TYPE_CTG || NEORules()->GetGameType() == NEO_GAME_TYPE_ATK;
+}
+
+inline bool IsAtkAttackingTeam( int team )
+{
+	return NEORules()->GetGameType() == NEO_GAME_TYPE_ATK && team == NEORules()->GetAttackingTeam();
+}
 
 inline int GetEnemyTeam(int team)
 {
@@ -55,6 +68,9 @@ public:
 
 	INextBotEventResponder *FirstContainedResponder() const override;
 	INextBotEventResponder *NextContainedResponder(INextBotEventResponder *current) const override;
+
+	void OnStuck() override;
+	void OnMoveToFailure( const Path *path, MoveToFailureType reason ) override;
 
 	QueryResultType ShouldWalk(const CNEOBot *me, const QueryResultType qShouldAimQuery) const final;
 	QueryResultType ShouldAim(const CNEOBot *me, const bool bWepHasClip) const final;
@@ -102,6 +118,9 @@ public:
 	virtual void PressFireButton(float duration = -1.0f) OVERRIDE;
 	virtual void PressAltFireButton(float duration = -1.0f) OVERRIDE;
 	virtual void PressSpecialFireButton(float duration = -1.0f) OVERRIDE;
+	virtual void PressJumpButton(float duration = -1.0f) OVERRIDE;
+	virtual void PressRunButton(float duration = -1.0f) OVERRIDE;
+	void PressSuperJumpButtons();
 
 	// INextBot
 	virtual CNEOBotLocomotion* GetLocomotionInterface(void) const { return m_locomotor; }
@@ -125,6 +144,8 @@ public:
 
 	bool IsCloakEnabled(void) const;
 	float GetCloakPower(void) const;
+	// smoke blocked a line of sight this bot traced; a Support answers with thermal vision
+	void OnSmokeBlockedSight(void);
 	void EnableCloak(float threshold);
 	void DisableCloak(void);
 
@@ -158,6 +179,9 @@ public:
 	void EquipBestWeaponForThreat(const CKnownEntity* threat, const bool bNotPrimary = false);	// equip the best weapon we have to attack the given threat
 	void ReloadIfLowClip(bool bForceReload = false);
 
+	bool DropGhost();
+	bool IsRevealedByMyGhost(CBaseEntity *subject) const;
+
 	void DropPrimaryWeapon(void);
 
 	void PushRequiredWeapon(CNEOBaseCombatWeapon* weapon);				// force us to equip and use this weapon until popped off the required stack
@@ -175,6 +199,7 @@ public:
 	bool IsEnemy(const CBaseEntity* them) const OVERRIDE;
 
 	bool IsBotOnLadder( ) const;
+	bool IsOnPreciseArea() const;	// on a NAV_MESH_PRECISE or NAV_MESH_CLIFF area, where the path must be walked exactly
 
 	CNEOBaseCombatWeapon* GetBludgeonWeapon(void);
 
@@ -219,8 +244,12 @@ public:
 	bool IsLineOfFireClear(const Vector& from, const Vector& to, const LineOfFireFlags flags) const;			// return true if a weapon has no obstructions along the line between the given points
 	bool IsLineOfFireClear(const Vector& from, CBaseEntity* who, const LineOfFireFlags flags) const;			// return true if a weapon has no obstructions along the line between the given point and entity
 	bool IsLineOfFireClearOfFriendlies(const Vector& from, CBaseEntity* who) const;
-	bool IsLineOfFireClearOfFriendlies(const Vector& from, const Vector& to) const;
-	void RepathIfFriendlyBlockingLineOfFire();
+	bool IsFriendlyNearLineOfFire(const Vector& from, const Vector& to) const;	// return true if a teammate is near the line between the given points
+	bool IsFriendlyNearBarrel(float range) const;			// return true if a teammate is near where my weapon points
+
+	Vector FindVisibleThrowPointNear( const Vector &vecPos ) const;
+	bool IsThrowLineClear(const Vector& where) const;
+	bool IsThrowLineClear(const Vector& from, const Vector& to) const;
 
 	bool IsEntityBetweenTargetAndSelf(CBaseEntity* other, CBaseEntity* target);	// return true if "other" is positioned inbetween us and "target"
 
@@ -438,13 +467,27 @@ public:
 
 	CNEOBotProfile m_profile = {};
 	NeoClass ChooseRandomClass() const;
+	void ChooseRandomWeapon();
+	int ChooseRandomWeaponIndex() const;
 	int m_iIntendTeam = 0;
 	int m_iProfileIdx = -1;
 
 	bool m_bWantsRespawn = false;
 	bool m_bRespawnCopyCorpse = false;
 
+	CNEOBotSuppressiveFire *GetSuppressiveFire( void ) { return &m_suppressiveFire; }
+
 private:
+	void ToggleCloak(void);
+	void UpdateVisionMode(void);
+
+	int m_visionClass = NEO_CLASS_RANDOM;
+	CountdownTimer m_visionCheckTimer;
+	CountdownTimer m_visionHoldTimer;
+	CountdownTimer m_smokeThermalTimer;
+
+	CNEOBotSuppressiveFire m_suppressiveFire;
+
 	CNEOBotLocomotion *m_locomotor;
 	CNEOBotBody *m_body;
 	CNEOBotVision *m_vision;
@@ -512,8 +555,7 @@ private:
 	float m_flAutoJumpMax;
 	CountdownTimer m_autoJumpTimer;
 
-	CountdownTimer m_repathAroundFriendlyTimer;
-	PathFollower m_repathAroundFriendlyFollower;
+	int m_nPlainJumpTick = -1;
 
 	float m_flPhyscannonPickupTime = 0.0f;
 
