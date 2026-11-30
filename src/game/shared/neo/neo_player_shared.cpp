@@ -65,8 +65,6 @@ ConVar sv_neo_ghost_view_distance("sv_neo_ghost_view_distance", "45.72", FCVAR_N
 ConVar sv_neo_ghost_delay_secs("sv_neo_ghost_delay_secs", "3.3", FCVAR_NOTIFY | FCVAR_REPLICATED,
 	"The delay in seconds until the ghost shows up after pick up.", true, 0.0, false, 0.0);
 
-// The minimum is above zero because the deathcam interpolation in
-// C_BasePlayer::CalcDeathCamView divides by this value.
 ConVar sv_neo_death_animation_time("sv_neo_death_animation_time", "6", FCVAR_NOTIFY | FCVAR_REPLICATED,
 	"Seconds after death before the deathcam ends. In game modes with respawns, it is also the respawn delay.", true, 0.01f, true, 60.0f);
 ConVar sv_neo_death_blackout_time("sv_neo_death_blackout_time", "1.5", FCVAR_NOTIFY | FCVAR_REPLICATED,
