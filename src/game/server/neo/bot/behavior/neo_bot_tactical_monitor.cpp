@@ -2,6 +2,7 @@
 #include "fmtstr.h"
 
 #include "neo_gamerules.h"
+#include "neo_koth_nav.h"
 #include "nav_ladder.h"
 #include "NextBot/NavMeshEntities/func_nav_prerequisite.h"
 
@@ -247,10 +248,12 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		}
 	}
 
-	CBaseEntity *dangerousGrenade = CNEOBotRetreatFromGrenade::FindDangerousGrenade( me );
+	CNEO_InfoKOTHZone *zone = NEOKothFindActiveZone();
+	const bool holdingZone = NEOKothIsCapturing(me, zone);
+	CBaseEntity *dangerousGrenade = CNEOBotRetreatFromGrenade::FindDangerousGrenade( me, !holdingZone );
 	if ( dangerousGrenade )
 	{
-		return SuspendFor( new CNEOBotRetreatFromGrenade( dangerousGrenade ), "Fleeing from grenade!" );
+		return SuspendFor( new CNEOBotRetreatFromGrenade( dangerousGrenade, holdingZone ? zone : nullptr ), "Fleeing from grenade!" );
 	}
 
 	ActionResult< CNEOBot > result = WatchForLadders( me );
@@ -260,7 +263,7 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 	}
 
 	// check if we need to get to cover
-	QueryResultType shouldRetreat = me->GetIntentionInterface()->ShouldRetreat( me );
+	QueryResultType shouldRetreat = holdingZone ? ANSWER_NO : me->GetIntentionInterface()->ShouldRetreat( me );
 
 	if ( shouldRetreat == ANSWER_YES )
 	{
@@ -287,10 +290,13 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		return SuspendFor( new CNEOBotPathClearBreakable( breakable ), "Clearing breakable in path" );
 	}
 
-	ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
-	if ( scavengeResult.IsRequestingChange() )
+	if ( !holdingZone )
 	{
-		return scavengeResult;
+		ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
+		if ( scavengeResult.IsRequestingChange() )
+		{
+			return scavengeResult;
+		}
 	}
 
 #if 0 // NEO TODO (Adam) search for dropped weapons to resupply ammunition
@@ -316,7 +322,7 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 	MonitorArmedStickyBombs( me );
 #endif
 
-	if ( !(me->m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_USE)) )
+	if ( !holdingZone && !(me->m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_USE)) )
 	{
 		AvoidBumpingFriends( me );
 	}

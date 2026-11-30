@@ -3,12 +3,14 @@
 #include "cbase.h"
 #include "bot/neo_bot.h"
 
+class CNEO_InfoKOTHZone;
+
 class CNEOBotRetreatFromGrenade : public Action< CNEOBot >
 {
 public:
-	CNEOBotRetreatFromGrenade( CBaseEntity *grenade = nullptr );
+	CNEOBotRetreatFromGrenade( CBaseEntity *grenade = nullptr, CNEO_InfoKOTHZone *zone = nullptr );
 
-	static CBaseEntity *FindDangerousGrenade( CNEOBot *me );
+	static CBaseEntity *FindDangerousGrenade( CNEOBot *me, bool includeSmoke = true );
 
 	virtual ActionResult< CNEOBot >	OnStart( CNEOBot *me, Action< CNEOBot > *priorAction );
 	virtual ActionResult< CNEOBot >	Update( CNEOBot *me, float interval );
@@ -35,4 +37,7 @@ private:
 	CNavArea *m_coverArea;
 
 	CNavArea *FindCoverArea( CNEOBot *me );
+	ActionResult<CNEOBot> UpdateKothEscape(CNEOBot *me);
+	CHandle<CNEO_InfoKOTHZone> m_kothZone;
+	bool m_kothEscape;
 };

@@ -18,6 +18,10 @@
 //#include "terror/TerrorShared.h"
 #include "fmtstr.h"
 
+#ifdef NEO
+#include "neo/neo_koth_nav.h"
+#endif
+
 #ifdef TERROR
 #include "func_simpleladder.h"
 #endif
@@ -3693,6 +3697,10 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 
 			// Create new areas
 			CreateNavAreasFromNodes();
+
+#ifdef NEO
+			NEOKothSplitNavAreas();
+#endif
 
 			// And toggle the selection, so we end up with the new areas
 			if ( m_generationMode == GENERATE_INCREMENTAL )

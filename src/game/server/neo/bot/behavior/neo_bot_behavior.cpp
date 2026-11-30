@@ -4,6 +4,7 @@
 #include "nav_mesh.h"
 #include "neo_player.h"
 #include "neo_gamerules.h"
+#include "neo_koth_nav.h"
 #include "bot/neo_bot.h"
 #include "bot/neo_bot_manager.h"
 #include "bot/neo_bot_path_compute.h"
@@ -134,7 +135,9 @@ ActionResult< CNEOBot >	CNEOBotMainAction::Update( CNEOBot *me, float interval )
 
 	me->UpdateLookingAroundForEnemies();
 	FireWeaponAtEnemy( me );
-	Dodge( me );
+	const bool holdingKothZone = NEOKothIsCapturing(me, NEOKothFindActiveZone());
+	if (!holdingKothZone)
+		Dodge( me );
 
 	auto *pNeoWep = static_cast<CNEOBaseCombatWeapon *>(me->GetActiveWeapon());
 	const bool bWepHasClip = pNeoWep && pNeoWep->Clip1() > 0;
@@ -180,9 +183,11 @@ ActionResult< CNEOBot >	CNEOBotMainAction::Update( CNEOBot *me, float interval )
 	}
 	me->m_qPrevShouldAim = qDirectShouldAimQuery;
 	
-	me->RepathIfFriendlyBlockingLineOfFire();
-
-	ReconConsiderSuperJump( me );
+	if (!holdingKothZone)
+	{
+		me->RepathIfFriendlyBlockingLineOfFire();
+		ReconConsiderSuperJump( me );
+	}
 
 	return Continue();
 }

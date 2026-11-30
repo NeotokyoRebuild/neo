@@ -7,6 +7,7 @@
 #include "bot/behavior/neo_bot_seek_and_destroy.h"
 #include "bot/behavior/neo_bot_ctg_seek.h"
 #include "bot/behavior/neo_bot_jgr_seek.h"
+#include "bot/behavior/neo_bot_koth_seek.h"
 #include "bot/neo_bot_path_compute.h"
 #include "nav_mesh.h"
 #include "soundent.h"
@@ -153,6 +154,9 @@ ActionResult< CNEOBot >	CNEOBotSeekAndDestroy::OnStart( CNEOBot *me, Action< CNE
 //---------------------------------------------------------------------------------------------
 ActionResult< CNEOBot >	CNEOBotSeekAndDestroy::Update( CNEOBot *me, float interval )
 {
+	if (NEORules()->GetGameType() == NEO_GAME_TYPE_KOTH && !neo_bot_disable_seek_and_destroy.GetBool())
+		return SuspendFor(new CNEOBotKothSeek, "Seeking the KOTH objective");
+
 	ActionResult< CNEOBot > result = UpdateCommon( me, interval );
 	if ( result.IsRequestingChange() || result.IsDone() )
 		return result;

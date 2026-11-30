@@ -5,6 +5,8 @@
 #include "bot/behavior/neo_bot_retreat_from_grenade.h"
 #include "bot/behavior/neo_bot_retreat_to_cover.h"
 #include "bot/neo_bot_path_compute.h"
+#include "neo_info_koth_zone.h"
+#include "neo_koth_nav.h"
 #include "sdk/sdk_basegrenade_projectile.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -18,7 +20,7 @@ ConVar neo_bot_grenade_check_radius( "neo_bot_grenade_check_radius", "500", FCVA
 
 
 //---------------------------------------------------------------------------------------------
-CBaseEntity *CNEOBotRetreatFromGrenade::FindDangerousGrenade( CNEOBot *me )
+CBaseEntity *CNEOBotRetreatFromGrenade::FindDangerousGrenade( CNEOBot *me, bool includeSmoke )
 {
 	const float flGrenadeCheckRadius = neo_bot_grenade_check_radius.GetFloat();
 	CBaseEntity *closestThreat = NULL;
@@ -39,7 +41,7 @@ CBaseEntity *CNEOBotRetreatFromGrenade::FindDangerousGrenade( CNEOBot *me )
 				CBaseEntity *pOwner = pSound->m_hOwner.Get();
 				// Use FClassnameIs to check if it's a generic base grenade or our specific ones
 				// FClassnameIs is better than dynamic_cast inside a loop when possible
-				if ( pOwner && ( FClassnameIs( pOwner, pszGrenadeClass ) || FClassnameIs( pOwner, "neo_grenade_smoke" ) ) )
+				if ( pOwner && ( FClassnameIs( pOwner, pszGrenadeClass ) || ( includeSmoke && FClassnameIs( pOwner, "neo_grenade_smoke" ) ) ) )
 				{
 					// Found a dangerous grenade
 					closestThreat = pOwner;
@@ -56,9 +58,11 @@ CBaseEntity *CNEOBotRetreatFromGrenade::FindDangerousGrenade( CNEOBot *me )
 
 
 //---------------------------------------------------------------------------------------------
-CNEOBotRetreatFromGrenade::CNEOBotRetreatFromGrenade( CBaseEntity *grenade )
+CNEOBotRetreatFromGrenade::CNEOBotRetreatFromGrenade( CBaseEntity *grenade, CNEO_InfoKOTHZone *zone )
 	: m_grenade(grenade)
 	, m_coverArea( NULL )
+	, m_kothZone(zone)
+	, m_kothEscape(zone != nullptr)
 {
 }
 
@@ -184,6 +188,13 @@ ActionResult< CNEOBot >	CNEOBotRetreatFromGrenade::OnStart( CNEOBot *me, Action<
 	// Sometimes grenades can be in a bad limbo state, so force exit eventually
 	m_expiryTimer.Start( sv_neo_grenade_fuse_timer.GetFloat() );
 
+	if (m_kothEscape)
+	{
+		m_path.SetGoalTolerance(4.0f);
+		m_path.SetMinLookAheadDistance(0.0f);
+		return Continue();
+	}
+
 	m_coverArea = FindCoverArea( me );
 
 	if ( m_coverArea == NULL )
@@ -207,6 +218,9 @@ ActionResult< CNEOBot >	CNEOBotRetreatFromGrenade::Update( CNEOBot *me, float in
 	{
 		return Done( "Grenade threat is over" );
 	}
+
+	if (m_kothEscape)
+		return UpdateKothEscape(me);
 	
 	const CNavArea *grenadeArea = TheNavMesh->GetNavArea( m_grenade->GetAbsOrigin() );
 	bool bIsExposed = false;
@@ -240,6 +254,103 @@ ActionResult< CNEOBot >	CNEOBotRetreatFromGrenade::Update( CNEOBot *me, float in
 		m_path.Update( me );
 	}
 
+	return Continue();
+}
+
+namespace
+{
+bool IsKothGrenadeCover(const Vector &grenade, const Vector &feet, float radiusSq)
+{
+	if (feet.DistToSqr(grenade) >= radiusSq)
+		return true;
+
+	trace_t trace;
+	UTIL_TraceLine(grenade, feet + Vector(0, 0, HalfHumanHeight),
+		MASK_PLAYERSOLID_BRUSHONLY, nullptr, COLLISION_GROUP_NONE, &trace);
+	return trace.DidHit() && !trace.startsolid;
+}
+
+bool KothPathAvoidsGrenade(const PathFollower &path, const Path::Segment *first, Vector from,
+	const Vector &grenade, float radiusSq)
+{
+	for (const Path::Segment *seg = first; seg; seg = path.NextSegment(seg))
+	{
+		Vector closest;
+		CalcClosestPointOnLineSegment(grenade, from, seg->pos, closest);
+		// A bot already inside the blast radius may start moving away from the grenade.
+		if (closest.DistToSqr(grenade) + 1.0f < Min(radiusSq, from.DistToSqr(grenade)))
+			return false;
+		from = seg->pos;
+	}
+	return true;
+}
+}
+
+ActionResult<CNEOBot> CNEOBotRetreatFromGrenade::UpdateKothEscape(CNEOBot *me)
+{
+	CNEO_InfoKOTHZone *zone = m_kothZone.Get();
+	auto *grenade = dynamic_cast<CBaseGrenadeProjectile *>(m_grenade.Get());
+	if (!zone || zone != NEOKothFindActiveZone() || !grenade)
+		return Done("The objective or grenade changed");
+
+	const float remaining = grenade->GetDetonateTimerLength() - gpGlobals->curtime;
+	if (remaining <= 0.0f)
+		return Done("Grenade fuse time elapsed");
+
+	const Vector start = me->GetAbsOrigin();
+	const Vector danger = grenade->GetAbsOrigin();
+	const float radiusSq = Square(grenade->m_DmgRadius * sv_neo_bot_grenade_frag_safety_range_multiplier.GetFloat());
+	const float pathBudget = remaining * me->GetLocomotionInterface()->GetRunSpeed();
+	if (m_repathTimer.IsElapsed())
+	{
+		m_repathTimer.Start(0.25f);
+		m_path.Invalidate();
+		if (!IsKothGrenadeCover(danger, start, radiusSq) && pathBudget > 0.0f)
+		{
+			CUtlVector<CNavArea *> nearby;
+			CollectSurroundingAreas(&nearby, me->GetLastKnownArea(), pathBudget);
+			CUtlVector<CNEO_TriggerKOTHZone *> triggers;
+			NEOKothCollectTriggers(zone, triggers);
+			for (int pass = 0; pass < 2 && !m_path.IsValid(); ++pass)
+			{
+				const bool stayInside = pass == 0;
+				int attempts = 0;
+				FOR_EACH_VEC(nearby, i)
+				{
+					CNavArea *area = nearby[i];
+					Vector goal = area->GetCenter();
+					goal.z = area->GetZ(goal);
+					if (NEOKothContainsPoint(triggers, goal) != stayInside ||
+						!IsKothGrenadeCover(danger, goal, radiusSq))
+					{
+						continue;
+					}
+
+					CNEOBotPathCost cost(me, FASTEST_ROUTE);
+					if (m_path.Compute(me, goal, cost, pathBudget, PATH_TRUNCATE_INCOMPLETE_PATH, true) &&
+						m_path.IsValid() && m_path.GetLength() <= pathBudget &&
+						KothPathAvoidsGrenade(m_path, m_path.FirstSegment(), start, danger, radiusSq) &&
+						(!stayInside || NEOKothPathStaysInside(triggers, start, m_path)))
+					{
+						break;
+					}
+					m_path.Invalidate();
+					if (++attempts == 4)
+						break;
+				}
+			}
+		}
+	}
+
+	if (m_path.IsValid() && !KothPathAvoidsGrenade(m_path, m_path.GetCurrentGoal(), start, danger, radiusSq))
+		m_path.Invalidate();
+	if (m_path.IsValid())
+		m_path.Update(me);
+	else
+	{
+		me->SetCurrentPath(nullptr);
+		me->PressCrouchButton(0.25f);
+	}
 	return Continue();
 }
 
