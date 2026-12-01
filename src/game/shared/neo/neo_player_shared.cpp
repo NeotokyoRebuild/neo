@@ -779,6 +779,23 @@ bool CNEO_Player::HasAimedAccuracy() const
 	return IsInAim();
 }
 
+bool CNEO_Player::SetScopedZoom(const bool bZoomIn)
+{
+	auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
+	if (!pWeapon || !(pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON))
+	{
+		return false;
+	}
+
+	if (bZoomIn)
+	{
+		// Wait for the raising scope to eye animation to finish before zooming in
+		m_flScopeUpTime = gpGlobals->curtime + NEO_SCOPE_RAISE_TIME;
+	}
+	m_bInAim = bZoomIn;
+	return true;
+}
+
 void CNEO_Player::CheckAimButtons()
 {
 	if (auto *pNeoWep = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon()))

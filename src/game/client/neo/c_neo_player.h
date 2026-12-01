@@ -182,6 +182,7 @@ public:
 	bool IsInAim() const { return m_bInAim; }
 	bool IsInScope() const;
 	bool HasAimedAccuracy() const;
+	bool SetScopedZoom(const bool bZoomIn);
 	bool IsAllowedToSuperJump(void);
 
 	const char *InternalGetNeoPlayerName() const;

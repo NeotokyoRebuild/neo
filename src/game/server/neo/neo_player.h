@@ -194,6 +194,7 @@ public:
 	bool IsInAim() const { return m_bInAim; }
 	bool IsInScope() const;
 	bool HasAimedAccuracy() const;
+	bool SetScopedZoom(const bool bZoomIn);
 	int GetBotDetectableBleedingInjuryEvents() const { return m_iBotDetectableBleedingInjuryEvents; }
 
 	bool IsAirborne() const { return (!(GetFlags() & FL_ONGROUND)); }

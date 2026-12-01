@@ -1853,15 +1853,8 @@ void CNEO_Player::Weapon_SetZoom(const bool bZoomIn)
 
 	ShowCrosshair(bZoomIn);
 
-	auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
-	if (pWeapon && (pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON))
+	if (SetScopedZoom(bZoomIn))
 	{
-		if (bZoomIn)
-		{
-			// Wait for the raising scope to eye animation to finish before zooming in
-			m_flScopeUpTime = gpGlobals->curtime + NEO_SCOPE_RAISE_TIME;
-		}
-		m_bInAim = bZoomIn;
 		return;
 	}
 
