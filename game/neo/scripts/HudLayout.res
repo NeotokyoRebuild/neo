@@ -942,6 +942,8 @@
 	{
 		"fieldName"		"NRoundState"
 		"box_color"		"150 150 150 60"
+		"squad_font"		"NHudSquadRow"
+		"squad_small_font"	"NHudSquadRowSmall"
 		"health_monochrome"	"1"
 	}
 	NHudPlayerPing
