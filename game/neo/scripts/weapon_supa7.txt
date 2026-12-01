@@ -8,7 +8,7 @@ WeaponData
 	"CycleTime"			"0.8"
 	
 	// Weapon data is loaded by both the Game and Client DLLs.
-	"printname"			"MURATA SUPA 7"
+	"printname"			"SUPA 7"
 	"BulletCharacter"		"d"	
 	"iDeathIcon"		"G"
 	"viewmodel"			"models/weapons/v_jinrai_shotgun.mdl"
