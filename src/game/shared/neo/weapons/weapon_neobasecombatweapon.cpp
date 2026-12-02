@@ -670,14 +670,19 @@ void CNEOBaseCombatWeapon::ItemHolsterFrame(void)
 	UpdateInaccuracy();
 }
 
-// Fire stays blocked this long past each frame while a reload end plays out, as for a lowered weapon
+// Fire stays blocked this long past each frame while a rack plays out, as for a lowered weapon
 static constexpr float LOWERED_FIRE_HOLD = 0.2f;
 
-// A reload's closing sequence, such as a shotgun pump, plays out before the weapon lowers
-static bool IsReloadEndPlaying(const CBaseCombatWeapon *pWeapon)
+// A sequence that racks the weapon, such as a shotgun pump, plays out before the weapon lowers
+static bool IsRackPlaying(const CNEOBaseCombatWeapon *pWeapon)
 {
 	const Activity activity = pWeapon->GetActivity();
-	if (activity != ACT_SHOTGUN_PUMP && activity != ACT_SHOTGUN_RELOAD_FINISH)
+	const bool bPump = activity == ACT_SHOTGUN_PUMP || activity == ACT_SHOTGUN_RELOAD_FINISH;
+
+	// The Supa-7 fire sequences end with a pump
+	const bool bFire = activity == ACT_VM_PRIMARYATTACK || activity == ACT_VM_SECONDARYATTACK;
+	const bool bSupaFire = bFire && (pWeapon->GetNeoWepBits() & NEO_WEP_SUPA7);
+	if (!bPump && !bSupaFire)
 	{
 		return false;
 	}
@@ -714,7 +719,7 @@ void CNEOBaseCombatWeapon::ProcessAnimationEvents()
 	if (loweredCheck && !m_bInReload &&
 		(pOwner->IsSprinting() || pOwner->GetMoveType() == MOVETYPE_LADDER))
 	{
-		if (IsReloadEndPlaying(this))
+		if (IsRackPlaying(this))
 		{
 			// Hold fire as a lowered weapon does, and lower once the sequence ends
 			m_flNextPrimaryAttack = Max(gpGlobals->curtime + LOWERED_FIRE_HOLD, m_flNextPrimaryAttack.Get());
