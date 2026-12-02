@@ -174,6 +174,15 @@ public:
 	// See NeoGetSmokeGrenadeVisualState().
 	float						GetExpandRadius() const { return m_ExpandRadius; }
 	float						GetMaxExpandRadius() const { return m_SpacingRadius * 2; }
+	// The particle effect's world space render box, exactly as the leaf system
+	// and the translucent sort see it.
+	void						GetParticleRenderBoundsWorldspace( Vector &mins, Vector &maxs )
+	{
+		m_ParticleEffect.GetRenderBounds( mins, maxs );
+		const Vector &renderOrigin = m_ParticleEffect.GetRenderOrigin();
+		mins += renderOrigin;
+		maxs += renderOrigin;
+	}
 #endif
 
 	
@@ -222,6 +231,20 @@ private:
 
 
 #ifdef NEO
+// Every live smoke grenade, so other code can find them without scanning
+// all entities (see NeoGetSmokeGrenade()).
+static CUtlVector<C_ParticleSmokeGrenade*> s_NeoSmokeGrenades;
+
+int NeoGetSmokeGrenadeCount()
+{
+	return s_NeoSmokeGrenades.Count();
+}
+
+C_BaseEntity *NeoGetSmokeGrenade(int index)
+{
+	return s_NeoSmokeGrenades[index];
+}
+
 bool NeoGetSmokeGrenadeVisualState(C_BaseEntity *pEnt, NeoSmokeGrenadeVisualState_t &outState)
 {
 	C_ParticleSmokeGrenade *pSmoke = dynamic_cast<C_ParticleSmokeGrenade*>(pEnt);
@@ -244,6 +267,7 @@ bool NeoGetSmokeGrenadeVisualState(C_BaseEntity *pEnt, NeoSmokeGrenadeVisualStat
 	// m_FadeAlpha is the time fade already multiplied by expandFraction
 	// (see Update()); undo that to get the pure fade.
 	outState.fade = (expandFraction > 0.01f) ? clamp(pSmoke->m_FadeAlpha / expandFraction, 0.0f, 1.0f) : 1.0f;
+	pSmoke->GetParticleRenderBoundsWorldspace(outState.boundsMins, outState.boundsMaxs);
 	return true;
 }
 #endif
@@ -359,16 +383,16 @@ C_ParticleSmokeGrenade::C_ParticleSmokeGrenade()
 	m_bStarted = false;
 
 #ifdef NEO
-	// Smoke is non-solid, so without this it never enters the spatial partition
-	// and CEntitySphereQuery (used by the cap zone ring to find nearby smoke)
-	// would never return it.
-	AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
+	s_NeoSmokeGrenades.AddToTail( this );
 #endif
 }
 
 
 C_ParticleSmokeGrenade::~C_ParticleSmokeGrenade()
 {
+#ifdef NEO
+	s_NeoSmokeGrenades.FindAndFastRemove( this );
+#endif
 	ParticleMgr()->RemoveEffect( &m_ParticleEffect );
 }
 
