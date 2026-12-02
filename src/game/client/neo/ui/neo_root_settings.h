@@ -177,6 +177,7 @@ struct NeoSettings
 
 		CrosshairInfo info;
 		XHairExportNotify eClipboardInfo;
+		bool bEnabled;
 		bool bNetworkCrosshair;
 		bool bInaccuracyInScope;
 		bool bFriendlyFireWarning;
