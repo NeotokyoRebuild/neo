@@ -100,6 +100,7 @@ public:
 	virtual void		Event_Killed(const CTakeDamageInfo& info);
 	virtual void		PhysicsSimulate(void);
 	virtual void		Touch(CBaseEntity* pOther);
+	bool				BumpWeapon(CBaseCombatWeapon* pWeapon) override;
 	virtual void		AvoidPlayers(CUserCmd* pCmd);				// some game types allow players to pass through each other, this method pushes them apart
 	virtual void		UpdateOnRemove(void);
 	virtual int			ShouldTransmit(const CCheckTransmitInfo* pInfo) OVERRIDE;
@@ -144,6 +145,8 @@ public:
 
 	bool IsCloakEnabled(void) const;
 	float GetCloakPower(void) const;
+	// smoke blocked a line of sight this bot traced; a Support answers with thermal vision
+	void OnSmokeBlockedSight(void);
 	void EnableCloak(float threshold);
 	void DisableCloak(void);
 
@@ -475,8 +478,20 @@ public:
 
 	CNEOBotSuppressiveFire *GetSuppressiveFire( void ) { return &m_suppressiveFire; }
 
+	void SetDonatedWeapon(CBaseCombatWeapon* pWeapon);
+	bool IsKeepingOffDonatedWeapon(const CBaseEntity* pWeapon) const;
+
 private:
 	void ToggleCloak(void);
+	void UpdateVisionMode(void);
+
+	CHandle<CBaseCombatWeapon> m_hDonatedWeapon;
+	CountdownTimer m_donatedWeaponTimer;
+
+	int m_visionClass = NEO_CLASS_RANDOM;
+	CountdownTimer m_visionCheckTimer;
+	CountdownTimer m_visionHoldTimer;
+	CountdownTimer m_smokeThermalTimer;
 
 	CNEOBotSuppressiveFire m_suppressiveFire;
 

@@ -286,6 +286,7 @@ static_assert(NEO_ZOOM_SPEED != 0.0f, "Divide by zero");
 #define COLOR_NEO_GREEN Color(154, 255, 154, 255)
 #define COLOR_NEO_ORANGE Color(243, 190, 52, 255)
 #define COLOR_NEO_WHITE Color(218, 217, 213, 255)
+#define COLOR_NEO_WHITE_STR "218 217 213 255"
 
 class CNEO_Player;
 class CNEOBaseCombatWeapon;
@@ -296,6 +297,9 @@ extern bool IsThereRoomForLeanSlide(CNEO_Player *player,
 
 // Is the player allowed to aim zoom with a weapon of this type?
 bool IsAllowedToZoom(CNEOBaseCombatWeapon *pWep);
+
+// The point the use key aims for, and where the HUD marks a usable entity
+Vector GetUseTargetPos(CBaseEntity *pEntity);
 
 //ConVar sv_neo_resupply_anywhere("sv_neo_resupply_anywhere", "0", FCVAR_CHEAT | FCVAR_REPLICATED);
 

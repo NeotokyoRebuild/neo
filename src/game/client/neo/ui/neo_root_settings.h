@@ -177,6 +177,7 @@ struct NeoSettings
 
 		CrosshairInfo info;
 		XHairExportNotify eClipboardInfo;
+		bool bEnabled;
 		bool bNetworkCrosshair;
 		bool bInaccuracyInScope;
 		bool bFriendlyFireWarning;
@@ -204,6 +205,7 @@ struct NeoSettings
 		bool bShowPos;
 		int iShowFps;
 		bool bEnableRangeFinder;
+		bool bEnableWalkIndicator;
 		int iExtendedKillfeed;
 		bool bShowHudContextHints;
 		bool bShowHudContextHintPlayerTakeover;
@@ -274,6 +276,7 @@ struct NeoSettings
 		CONVARREF_DEF(cl_neo_streamermode);
 		CONVARREF_DEF(cl_neo_streamermode_autodetect_obs);
 		CONVARREF_DEF(cl_neo_hud_rangefinder_enabled);
+		CONVARREF_DEF(cl_neo_hud_walkindicator_enabled);
 		CONVARREF_DEF(sv_unlockedchapters);
 		CONVARREF_DEF(cl_neo_hud_context_hint_enabled);
 		CONVARREF_DEF(cl_neo_hud_context_hint_show_player_takeover_hint);
@@ -347,6 +350,7 @@ struct NeoSettings
 		CONVARREF_DEF(cl_neo_crosshair_network);
 		CONVARREF_DEF(cl_neo_crosshair_scope_inaccuracy);
 		CONVARREF_DEF(cl_neo_crosshair_friendly_fire_warning);
+		CONVARREF_DEF(crosshair);
 
 		// Friendly Markers
 		CONVARREF_DEFNOGLOBALPTR(cl_neo_squad_marker);

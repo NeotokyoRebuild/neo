@@ -1803,6 +1803,8 @@ ConVar sv_neo_airfriction("sv_neo_airfriction", "0", FCVAR_NOTIFY | FCVAR_REPLIC
 ConVar sv_neo_airfriction_objective("sv_neo_airfriction_objective", "0.5", FCVAR_NOTIFY | FCVAR_REPLICATED, "Air friction for ghost carrier, VIP and juggernaut.", true, 0, false, 0);
 ConVar sv_neo_airstopspeed("sv_neo_airstopspeed", "0", FCVAR_NOTIFY | FCVAR_REPLICATED, "Minimum stopping speed when in the air.", true, 0, false, 0);
 ConVar sv_neo_jumpbuffer("sv_neo_jumpbuffer", "0", FCVAR_NOTIFY | FCVAR_REPLICATED, "Allow Quake style jump buffering.", true, 0, true, 1);
+ConVar sv_neo_airaccel_classic("sv_neo_airaccel_classic", "0", FCVAR_NOTIFY | FCVAR_REPLICATED, "Reset friction periodically, Source 2006 style, instead of every frame, to achieve classic air acceleration.", true, 0, true, 1 );
+ConVar sv_neo_airaccel_compensation("sv_neo_airaccel_compensation", "0.15", FCVAR_NOTIFY | FCVAR_REPLICATED, "When not using classic air acceleration, this can be used to reduce air acceleration by a fixed amount (whereas classic would be random) at the apex of a jump.", true, 0, true, 0.3f);
 
 //-----------------------------------------------------------------------------
 // Purpose:
@@ -4139,6 +4141,9 @@ void CGameMovement::CategorizePosition( void )
 	trace_t pm;
 
 	// Reset this each time we-recategorize, otherwise we have bogus friction when we jump into water and plunge downward really quickly
+#ifdef NEO
+	if (!sv_neo_airaccel_classic.GetBool() || CheckInterval(GROUND))
+#endif
 	player->m_surfaceFriction = 1.0f;
 
 	// if the player hull point one unit down is solid, the player
@@ -4217,6 +4222,19 @@ void CGameMovement::CategorizePosition( void )
 				{
 					player->m_surfaceFriction = 0.25f;
 				}
+#ifdef NEO
+				else if (const auto neoPlayer = assert_cast<CNEO_Player*>(player);
+					!sv_neo_airaccel_classic.GetBool() &&
+                    player->GetMoveType() != MOVETYPE_NOCLIP &&
+                    (gpGlobals->curtime - neoPlayer->m_flJumpLastTime < GAMEMOVEMENT_JUMP_TIME / 1000.0))
+				{
+					float fallTime = player->m_Local.m_flFallVelocity / GetCurrentGravity();
+					if (fallTime < sv_neo_airaccel_compensation.GetFloat())
+					{
+						player->m_surfaceFriction = 0.25f;
+					}
+				}
+#endif
 			}
 			else
 			{
@@ -4437,6 +4455,33 @@ void CGameMovement::FixPlayerCrouchStuck( bool upward )
 	mv->SetAbsOrigin( test ); // Failed
 }
 
+#ifdef NEO
+// OGNT uses the Support hull except in GetPlayerMaxs/GetPlayerMins. Subtract
+// class offsets to preserve its crouch jump heights with the correct hulls.
+static Vector NeoAirHullCorrect(CNEO_Player *pPlayer, Vector hullSize,
+	const Vector &reconOffset, const Vector &assaultOffset)
+{
+	auto playerClass = pPlayer->GetClass();
+	if (playerClass != NEO_CLASS_SUPPORT)
+	{
+		hullSize -= playerClass == NEO_CLASS_RECON ? reconOffset : assaultOffset;
+	}
+	return hullSize;
+}
+
+static Vector NeoAirHullSize(CNEO_Player *pPlayer)
+{
+	Vector hullSize = VEC_HULL_MAX_SCALED(pPlayer) - VEC_HULL_MIN_SCALED(pPlayer);
+	return NeoAirHullCorrect(pPlayer, hullSize, NEO_RECON_MAXHULL_OFFSET, NEO_ASSAULT_MAXHULL_OFFSET);
+}
+
+static Vector NeoAirDuckHullSize(CNEO_Player *pPlayer)
+{
+	Vector hullSize = VEC_DUCK_HULL_MAX_SCALED(pPlayer) - VEC_DUCK_HULL_MIN_SCALED(pPlayer);
+	return NeoAirHullCorrect(pPlayer, hullSize, NEO_RECON_DUCK_MAXHULL_OFFSET, NEO_ASSAULT_DUCK_MAXHULL_OFFSET);
+}
+#endif
+
 bool CGameMovement::CanUnduck()
 {
 #ifdef NEO
@@ -4465,13 +4510,13 @@ bool CGameMovement::CanUnduck()
 		// If in air an letting go of crouch, make sure we can offset origin to make
 		//  up for uncrouching
 #ifdef NEO
-		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
+		Vector hullSizeNormal = NeoAirHullSize(static_cast<CNEO_Player*>(player));
 #else
 		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(player) - VEC_HULL_MIN_SCALED(player);
 #endif
 
 #ifdef NEO
-		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_DUCK_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
+		Vector hullSizeCrouch = NeoAirDuckHullSize(static_cast<CNEO_Player*>(player));
 #else
 		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(player) - VEC_DUCK_HULL_MIN_SCALED(player);
 #endif
@@ -4522,8 +4567,8 @@ void CGameMovement::FinishUnDuck( void )
 		// If in air an letting go of crouch, make sure we can offset origin to make
 		//  up for uncrouching
 #ifdef NEO
-		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
-		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_DUCK_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
+		Vector hullSizeNormal = NeoAirHullSize(static_cast<CNEO_Player*>(player));
+		Vector hullSizeCrouch = NeoAirDuckHullSize(static_cast<CNEO_Player*>(player));
 #else
 		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(player) - VEC_HULL_MIN_SCALED(player);
 		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(player) - VEC_DUCK_HULL_MIN_SCALED(player);
@@ -4663,16 +4708,8 @@ void CGameMovement::FinishDuck( void )
 	else
 	{
 #ifdef NEO
-		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
-		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(static_cast<CNEO_Player*>(player)) - VEC_DUCK_HULL_MIN_SCALED(static_cast<CNEO_Player*>(player));
-		// OGNT uses the Support hull everywhere except in GetPlayerMaxs/GetPLayerMins. Now we're using the correct hulls everywhere
-		// which is probably better, but to get the same crouch jump heights we need to subtract the offsets here.
-		auto playerClass = static_cast<CNEO_Player*>(player)->GetClass();
-		if (playerClass != NEO_CLASS_SUPPORT)
-		{
-			hullSizeNormal -= playerClass == NEO_CLASS_RECON ? NEO_RECON_MAXHULL_OFFSET : NEO_ASSAULT_MAXHULL_OFFSET;
-			hullSizeCrouch -= playerClass == NEO_CLASS_RECON ? NEO_RECON_DUCK_MAXHULL_OFFSET : NEO_ASSAULT_DUCK_MAXHULL_OFFSET;
-		}
+		Vector hullSizeNormal = NeoAirHullSize(static_cast<CNEO_Player*>(player));
+		Vector hullSizeCrouch = NeoAirDuckHullSize(static_cast<CNEO_Player*>(player));
 #else
 		Vector hullSizeNormal = VEC_HULL_MAX_SCALED(player) - VEC_HULL_MIN_SCALED(player);
 		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED(player) - VEC_DUCK_HULL_MIN_SCALED(player);
