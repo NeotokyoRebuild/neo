@@ -1511,6 +1511,16 @@ target_sources_grouped(
     neo/neo_te_tocflash.h
     neo/neo_tracefilter_collisiongroupdelta.h
     neo/neo_dm_spawn.h
+    neo/neo_trigger_koth_zone.h
+    neo/neo_info_koth_zone.h
+    neo/neo_koth_master.h
+    neo/neo_koth_nav.h
+    neo/neo_koth_border.h
+    neo/neo_trigger_koth_zone.cpp
+    neo/neo_info_koth_zone.cpp
+    neo/neo_koth_master.cpp
+    neo/neo_koth_nav.cpp
+    neo/neo_koth_border.cpp
     neo/neo_gamerules_restore.h
     ${UNITY_SOURCE_NEO_SRC_SERVER}
 )
@@ -1554,6 +1564,7 @@ set(UNITY_SOURCE_NEO_BOT
     neo/bot/behavior/neo_bot_jgr_escort.cpp
     neo/bot/behavior/neo_bot_jgr_juggernaut.cpp
     neo/bot/behavior/neo_bot_jgr_seek.cpp
+    neo/bot/behavior/neo_bot_koth_seek.cpp
     neo/bot/behavior/neo_bot_ladder_approach.cpp
     neo/bot/behavior/neo_bot_ladder_climb.cpp
     neo/bot/behavior/neo_bot_melee_attack.cpp
@@ -1633,6 +1644,7 @@ target_sources_grouped(
     neo/bot/behavior/neo_bot_jgr_escort.h
     neo/bot/behavior/neo_bot_jgr_juggernaut.h
     neo/bot/behavior/neo_bot_jgr_seek.h
+    neo/bot/behavior/neo_bot_koth_seek.h
     neo/bot/behavior/neo_bot_ladder_approach.h
     neo/bot/behavior/neo_bot_ladder_climb.h
     neo/bot/behavior/neo_bot_melee_attack.h
