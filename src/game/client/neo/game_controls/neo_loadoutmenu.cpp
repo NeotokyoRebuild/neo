@@ -84,11 +84,13 @@ static constexpr float SECONDS_PER_MINUTE = 60.f;
 
 static constexpr float PENETRATION_MEDIUM_MIN = 16.f;
 static constexpr float PENETRATION_HIGH_MIN = 30.f;
-static constexpr int DAMAGE_MEDIUM_MIN = 20;
-static constexpr int DAMAGE_HIGH_MIN = 30;
+static constexpr int DAMAGE_MEDIUM_MIN = 17;
+static constexpr int DAMAGE_HIGH_MIN = 25;
+static constexpr int DAMAGE_VERY_HIGH_MIN = 50;
 static constexpr const char *RATING_LOW = "Low";
 static constexpr const char *RATING_MEDIUM = "Medium";
 static constexpr const char *RATING_HIGH = "High";
+static constexpr const char *RATING_VERY_HIGH = "Very High";
 
 static const char *PenetrationRating(const float flPenetration)
 {
@@ -105,6 +107,10 @@ static const char *PenetrationRating(const float flPenetration)
 
 static const char *DamageRating(const int iDamage)
 {
+	if (iDamage >= DAMAGE_VERY_HIGH_MIN)
+	{
+		return RATING_VERY_HIGH;
+	}
 	if (iDamage >= DAMAGE_HIGH_MIN)
 	{
 		return RATING_HIGH;
