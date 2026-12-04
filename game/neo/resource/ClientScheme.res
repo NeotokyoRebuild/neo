@@ -398,6 +398,64 @@ Scheme
 				"weight"		"0"
 			}
 		}
+		"TooltipArrow"
+		{
+			"1"
+			{
+				"name"		"Arial"
+				"tall"		"12" [!$LINUX]
+				"tall"		"13" [$LINUX]
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+				"yres"		"480 599"
+			}
+			"2"
+			{
+				"name"		"Arial"
+				"tall"		"13" [!$LINUX]
+				"tall"		"14" [$LINUX]
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"Arial"
+				"tall"		"14" [!$LINUX]
+				"tall"		"16" [$LINUX]
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+				"yres"		"768 1023"
+				"antialias"	"1"
+			}
+			"4"
+			{
+				"name"		"Arial"
+				"tall"		"16" [!$LINUX]
+				"tall"		"18" [$LINUX]
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+				"yres"		"1024 1199"
+				"antialias"	"1"
+			}
+			"5"
+			{
+				"name"		"Arial"
+				"tall"		"16" [!$LINUX]
+				"tall"		"18" [$LINUX]
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+				"yres"		"1200 6000"
+				"antialias"	"1"
+			}
+			"6"
+			{
+				"name"		"Arial"
+				"tall"		"12"
+				"weight"	"0"
+				"range"		"0x25B2 0x25BC"
+			}
+		}
 		"DefaultVerySmall"
 		{
 			"1"
