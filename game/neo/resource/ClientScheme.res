@@ -168,8 +168,8 @@ Scheme
 
 		ToggleButton.SelectedTextColor	"Orange"
 
-		Tooltip.TextColor			"TransparentBlack"
-		Tooltip.BgColor				"Red"
+		Tooltip.TextColor			"Orange"
+		Tooltip.BgColor				"BBlack"
 
 		TreeView.BgColor			"TransparentBlack"
 
@@ -396,6 +396,64 @@ Scheme
 				"tall"		"12"
 				"range" 		"0x0000 0x00FF"
 				"weight"		"0"
+			}
+		}
+		"LoadoutTooltip"
+		{
+			"1"
+			{
+				"name"		"Montserrat"
+				"tall"		"12" [!$LINUX]
+				"tall"		"13" [$LINUX]
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
+				"yres"		"480 599"
+			}
+			"2"
+			{
+				"name"		"Montserrat"
+				"tall"		"13" [!$LINUX]
+				"tall"		"14" [$LINUX]
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"Montserrat"
+				"tall"		"14" [!$LINUX]
+				"tall"		"16" [$LINUX]
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
+				"yres"		"768 1023"
+				"antialias"	"1"
+			}
+			"4"
+			{
+				"name"		"Montserrat"
+				"tall"		"16" [!$LINUX]
+				"tall"		"18" [$LINUX]
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
+				"yres"		"1024 1199"
+				"antialias"	"1"
+			}
+			"5"
+			{
+				"name"		"Montserrat"
+				"tall"		"16" [!$LINUX]
+				"tall"		"18" [$LINUX]
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
+				"yres"		"1200 6000"
+				"antialias"	"1"
+			}
+			"6"
+			{
+				"name"		"Montserrat"
+				"tall"		"12"
+				"weight"	"0"
+				"range"		"0x0000 0x25FF"
 			}
 		}
 		"DefaultVerySmall"
