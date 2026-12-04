@@ -84,21 +84,36 @@ static constexpr float SECONDS_PER_MINUTE = 60.f;
 
 static constexpr float PENETRATION_MEDIUM_MIN = 16.f;
 static constexpr float PENETRATION_HIGH_MIN = 30.f;
-static constexpr const char *PENETRATION_LOW = "Low";
-static constexpr const char *PENETRATION_MEDIUM = "Medium";
-static constexpr const char *PENETRATION_HIGH = "High";
+static constexpr int DAMAGE_MEDIUM_MIN = 20;
+static constexpr int DAMAGE_HIGH_MIN = 30;
+static constexpr const char *RATING_LOW = "Low";
+static constexpr const char *RATING_MEDIUM = "Medium";
+static constexpr const char *RATING_HIGH = "High";
 
 static const char *PenetrationRating(const float flPenetration)
 {
 	if (flPenetration >= PENETRATION_HIGH_MIN)
 	{
-		return PENETRATION_HIGH;
+		return RATING_HIGH;
 	}
 	if (flPenetration >= PENETRATION_MEDIUM_MIN)
 	{
-		return PENETRATION_MEDIUM;
+		return RATING_MEDIUM;
 	}
-	return PENETRATION_LOW;
+	return RATING_LOW;
+}
+
+static const char *DamageRating(const int iDamage)
+{
+	if (iDamage >= DAMAGE_HIGH_MIN)
+	{
+		return RATING_HIGH;
+	}
+	if (iDamage >= DAMAGE_MEDIUM_MIN)
+	{
+		return RATING_MEDIUM;
+	}
+	return RATING_LOW;
 }
 
 static ENeoWeaponType LoadoutWeaponType(const NEO_WEP_BITS_UNDERLYING_TYPE iWepBit)
@@ -161,15 +176,7 @@ static void LoadoutWeaponTooltip(const CLoadoutWeapon &weapon, char *szText, con
 
 		if (pScript->m_iPlayerDamage > 0)
 		{
-			if (pScript->m_iBullets > 1)
-			{
-				V_sprintf_safe(szValue, "%d x %d", pScript->m_iPlayerDamage, pScript->m_iBullets);
-			}
-			else
-			{
-				V_sprintf_safe(szValue, "%d", pScript->m_iPlayerDamage);
-			}
-			AppendTooltipLine(szText, iTextSize, TOOLTIP_LABEL_DAMAGE, szValue);
+			AppendTooltipLine(szText, iTextSize, TOOLTIP_LABEL_DAMAGE, DamageRating(pScript->m_iPlayerDamage * max(pScript->m_iBullets, 1)));
 		}
 
 		if (pScript->m_flCycleTime > 0.f)
