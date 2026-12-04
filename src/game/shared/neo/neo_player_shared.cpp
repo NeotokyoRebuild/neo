@@ -4,6 +4,7 @@
 #include "in_buttons.h"
 #include "decals.h"
 #include "neo_gamerules.h"
+#include "neo_ads.h"
 
 #include "tier0/valve_minmax_off.h"
 #include <tier3/tier3.h>
@@ -16,7 +17,6 @@
 #ifdef CLIENT_DLL
 #include "c_neo_player.h"
 #include "c_playerresource.h"
-#include "prediction.h"
 #include "ui/neo_hud_context_hint.h"
 #include "vprof.h"
 #define CNEO_Player C_NEO_Player
@@ -744,18 +744,6 @@ const wchar_t *GetRankNameW(const int xp, const bool shortened)
 	return GetRankNameBase(xp, shortened).wszStr;
 }
 
-// Accounts for the prediction lead of the local player
-static float ScopeClock(const CNEO_Player *pPlayer)
-{
-#ifdef CLIENT_DLL
-	if (!prediction->InPrediction() && pPlayer->IsLocalPlayer() && pPlayer->GetPredictable())
-	{
-		return pPlayer->GetFinalPredictedTime() - TICK_INTERVAL;
-	}
-#endif
-	return gpGlobals->curtime;
-}
-
 bool CNEO_Player::IsInScope() const
 {
 	if (!IsInAim())
@@ -765,7 +753,7 @@ bool CNEO_Player::IsInScope() const
 
 	const auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
 	return pWeapon && (pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON)
-		&& ScopeClock(this) >= m_flScopeUpTime;
+		&& m_bInScope;
 }
 
 bool CNEO_Player::HasAimedAccuracy() const
@@ -787,13 +775,21 @@ bool CNEO_Player::SetScopedZoom(const bool bZoomIn)
 		return false;
 	}
 
-	if (bZoomIn)
-	{
-		// Wait for the raising scope to eye animation to finish before zooming in
-		m_flScopeUpTime = gpGlobals->curtime + NEO_SCOPE_RAISE_TIME;
-	}
+	// Wait for the raising scope to eye animation to finish before zooming in
+	const float lastStart = m_flScopeUpTime - NEO_SCOPE_RAISE_TIME;
+	m_flScopeUpTime = NeoAimChangeStart(lastStart, gpGlobals->curtime, NEO_SCOPE_RAISE_TIME) + NEO_SCOPE_RAISE_TIME;
+	m_bInScope = false;
 	m_bInAim = bZoomIn;
 	return true;
+}
+
+// A deadline that falls on a tick must not slip to the next one on float roundoff
+static constexpr float SCOPE_UP_TOLERANCE = 0.001f;
+
+// Before the weapon runs, so fire and accuracy see the scope state of this tick
+void CNEO_Player::LatchScopeState()
+{
+	m_bInScope = IsInAim() && gpGlobals->curtime + SCOPE_UP_TOLERANCE >= m_flScopeUpTime;
 }
 
 void CNEO_Player::CheckAimButtons()

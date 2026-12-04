@@ -66,6 +66,7 @@ SendPropBool(SENDINFO(m_bInVision)),
 SendPropBool(SENDINFO(m_bShowTestMessage)),
 SendPropBool(SENDINFO(m_bInAim)),
 SendPropTime(SENDINFO(m_flScopeUpTime)),
+SendPropBool(SENDINFO(m_bInScope)),
 SendPropBool(SENDINFO(m_bIneligibleForLoadoutPick)),
 SendPropBool(SENDINFO(m_bCarryingGhost)),
 
@@ -107,6 +108,7 @@ DEFINE_FIELD(m_bInVision, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bShowTestMessage, FIELD_BOOLEAN),
 DEFINE_FIELD(m_bInAim, FIELD_BOOLEAN),
 DEFINE_FIELD(m_flScopeUpTime, FIELD_TIME),
+DEFINE_FIELD(m_bInScope, FIELD_BOOLEAN),
 
 DEFINE_FIELD(m_flCamoAuxLastTime, FIELD_TIME),
 DEFINE_FIELD(m_flVisionLastTime, FIELD_TIME),
@@ -561,6 +563,7 @@ CNEO_Player::CNEO_Player()
 	m_bInThermOpticCamo = m_bInVision = false;
 	m_bInAim = false;
 	m_flScopeUpTime = 0.0f;
+	m_bInScope = false;
 	m_bCarryingGhost = false;
 	m_bInLean = NEO_LEAN_NONE;
 
@@ -1060,6 +1063,7 @@ void CNEO_Player::HandleSpeedChanges( CMoveData *mv )
 void CNEO_Player::PreThink(void)
 {
 	SpectatorTakeoverPlayerPreThink();
+	LatchScopeState();
 
 	BaseClass::PreThink();
 
@@ -4277,6 +4281,7 @@ void CNEO_Player::SpectatorTakeoverPlayerPreThink()
 			m_bInThermOpticCamo = pPlayerTakeoverTarget->m_bInThermOpticCamo;
 			m_bInAim = pPlayerTakeoverTarget->m_bInAim;
 			m_flScopeUpTime = pPlayerTakeoverTarget->m_flScopeUpTime;
+			m_bInScope = pPlayerTakeoverTarget->m_bInScope;
 			Weapon_SetZoom(pPlayerTakeoverTarget->m_bInAim);
 			m_bCarryingGhost = pPlayerTakeoverTarget->m_bCarryingGhost;
 			m_bInLean = pPlayerTakeoverTarget->m_bInLean;

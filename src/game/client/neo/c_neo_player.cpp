@@ -90,6 +90,7 @@ IMPLEMENT_CLIENTCLASS_DT(C_NEO_Player, DT_NEO_Player, CNEO_Player)
 	RecvPropBool(RECVINFO(m_bInVision)),
 	RecvPropBool(RECVINFO(m_bInAim)),
 	RecvPropTime(RECVINFO(m_flScopeUpTime)),
+	RecvPropBool(RECVINFO(m_bInScope)),
 	RecvPropBool(RECVINFO(m_bIneligibleForLoadoutPick)),
 	RecvPropBool(RECVINFO(m_bCarryingGhost)),
 
@@ -119,6 +120,7 @@ BEGIN_PREDICTION_DATA(C_NEO_Player)
 	DEFINE_PRED_FIELD(m_bLastTickInThermOpticCamo, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bInAim, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD_TOL(m_flScopeUpTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, TD_MSECTOLERANCE),
+	DEFINE_PRED_FIELD(m_bInScope, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bInLean, FIELD_INTEGER, FTYPEDESC_INSENDTABLE),
 	DEFINE_PRED_FIELD(m_bInVision, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE),
 
@@ -470,6 +472,7 @@ C_NEO_Player::C_NEO_Player()
 	m_bInThermOpticCamo = m_bInVision = false;
 	m_bInAim = false;
 	m_flScopeUpTime = 0.0f;
+	m_bInScope = false;
 	m_bCarryingGhost = false;
 	m_bIneligibleForLoadoutPick = false;
 	m_bInLean = NEO_LEAN_NONE;
@@ -1070,6 +1073,7 @@ void C_NEO_Player::HandleSpeedChanges( CMoveData *mv )
 extern ConVar sv_infinite_aux_power;
 void C_NEO_Player::PreThink( void )
 {
+	LatchScopeState();
 	BaseClass::PreThink();
 
 	HandleSpeedChangesLegacy();
@@ -1900,6 +1904,7 @@ void C_NEO_Player::CSpectatorTakeoverPlayerUpdate(C_NEO_Player* pPlayerTakeoverT
 	m_bInVision = pPlayerTakeoverTarget->m_bInVision;
 	m_bInAim = pPlayerTakeoverTarget->m_bInAim;
 	m_flScopeUpTime = pPlayerTakeoverTarget->m_flScopeUpTime;
+	m_bInScope = pPlayerTakeoverTarget->m_bInScope;
 	m_bCarryingGhost = pPlayerTakeoverTarget->m_bCarryingGhost;
 	m_bIneligibleForLoadoutPick = pPlayerTakeoverTarget->m_bIneligibleForLoadoutPick;
 	m_bInLean = pPlayerTakeoverTarget->m_bInLean;

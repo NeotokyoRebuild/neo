@@ -575,11 +575,7 @@ bool CNEOBaseCombatWeapon::Deploy(void)
 				{
 					pOwner->Weapon_SetZoom(true);
 				}
-				else if (GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON)
-				{
-					pOwner->m_flScopeUpTime = gpGlobals->curtime + NEO_SCOPE_RAISE_TIME;
-				}
-				else
+				else if (!(GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON))
 				{
 					pOwner->SetFOV(pOwner, GetNEOWpnData().iAimFOV, 0.1);
 				}
@@ -587,6 +583,13 @@ bool CNEOBaseCombatWeapon::Deploy(void)
 			else
 			{
 				pOwner->Weapon_SetZoom(false);
+			}
+
+			if (GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON)
+			{
+				// The drawn rifle starts from the hip
+				pOwner->m_flScopeUpTime = pOwner->IsInAim() ? gpGlobals->curtime + NEO_SCOPE_RAISE_TIME : 0.0f;
+				pOwner->m_bInScope = false;
 			}
 		}
 	}
