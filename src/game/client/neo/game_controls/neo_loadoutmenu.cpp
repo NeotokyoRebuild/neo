@@ -68,7 +68,7 @@ static constexpr const char *TOOLTIP_LABEL_FIRE_RATE = "Fire rate";
 static constexpr const char *TOOLTIP_UNIT_FIRE_RATE = "rounds/min";
 static constexpr const char *TOOLTIP_LABEL_PENETRATION = "Penetration";
 static constexpr const char *TOOLTIP_LABEL_REQUIRES = "Requires";
-static constexpr const char *TOOLTIP_ARROW_FONT = "TooltipArrow";
+static constexpr const char *TOOLTIP_FONT = "LoadoutTooltip";
 static constexpr const char *TOOLTIP_LINE_BREAK = "\n";
 static constexpr const char *TOOLTIP_ROW_FORMAT = "%s: %s";
 static constexpr const char *TOOLTIP_NUMBER_FORMAT = "%d";
@@ -346,8 +346,8 @@ protected:
 	void ApplySchemeSettings(vgui::IScheme *pScheme) override
 	{
 		BaseClass::ApplySchemeSettings(pScheme);
-		SetFont(pScheme->GetFont("DefaultSmall", IsProportional()));
-		m_hArrowFont = pScheme->GetFont(TOOLTIP_ARROW_FONT, IsProportional());
+		m_hArrowFont = pScheme->GetFont(TOOLTIP_FONT, IsProportional());
+		SetFont(m_hArrowFont);
 		SetFgColor(GetSchemeColor("Tooltip.TextColor", pScheme));
 		SetBgColor(GetSchemeColor("Tooltip.BgColor", pScheme));
 		SetBorder(pScheme->GetBorder("ToolTipBorder"));
