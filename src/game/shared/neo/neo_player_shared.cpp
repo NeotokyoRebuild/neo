@@ -4,6 +4,7 @@
 #include "in_buttons.h"
 #include "decals.h"
 #include "neo_gamerules.h"
+#include "neo_ads.h"
 
 #include "tier0/valve_minmax_off.h"
 #include <tier3/tier3.h>
@@ -88,16 +89,7 @@ ConVar sv_neo_aimpunch_max("sv_neo_aimpunch_max", "2", FCVAR_NOTIFY | FCVAR_REPL
 
 bool IsAllowedToZoom(CNEOBaseCombatWeapon *pWep)
 {
-	if (!pWep || pWep->m_bInReload || !pWep->CanAim())
-	{
-		return false;
-	}
-
-	if (pWep->GetNeoWepBits() & NEO_WEP_SRS && pWep->GetIdealActivity() == ACT_VM_PULLBACK) {
-		return false;
-	}
-
-	return true;
+	return pWep && !pWep->m_bInReload && pWep->CanAim();
 }
 
 CBaseCombatWeapon* GetNeoWepWithBits(const CNEO_Player* player, const NEO_WEP_BITS_UNDERLYING_TYPE& neoWepBits)
@@ -752,6 +744,54 @@ const wchar_t *GetRankNameW(const int xp, const bool shortened)
 	return GetRankNameBase(xp, shortened).wszStr;
 }
 
+bool CNEO_Player::IsInScope() const
+{
+	if (!IsInAim())
+	{
+		return false;
+	}
+
+	const auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
+	return pWeapon && (pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON)
+		&& m_bInScope;
+}
+
+bool CNEO_Player::HasAimedAccuracy() const
+{
+	const auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
+	if (pWeapon && (pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON))
+	{
+		return IsInScope();
+	}
+
+	return IsInAim();
+}
+
+bool CNEO_Player::SetScopedZoom(const bool bZoomIn)
+{
+	auto *pWeapon = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon());
+	if (!pWeapon || !(pWeapon->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON))
+	{
+		return false;
+	}
+
+	// Wait for the raising scope to eye animation to finish before zooming in
+	const float lastStart = m_flScopeUpTime - NEO_SCOPE_RAISE_TIME;
+	m_flScopeUpTime = NeoAimChangeStart(lastStart, gpGlobals->curtime, NEO_SCOPE_RAISE_TIME) + NEO_SCOPE_RAISE_TIME;
+	m_bInScope = false;
+	m_bInAim = bZoomIn;
+	return true;
+}
+
+// A deadline that falls on a tick must not slip to the next one on float roundoff
+static constexpr float SCOPE_UP_TOLERANCE = 0.001f;
+
+// Before the weapon runs, so fire and accuracy see the scope state of this tick
+void CNEO_Player::LatchScopeState()
+{
+	m_bInScope = IsInAim() && gpGlobals->curtime + SCOPE_UP_TOLERANCE >= m_flScopeUpTime;
+}
+
 void CNEO_Player::CheckAimButtons()
 {
 	if (auto *pNeoWep = static_cast<CNEOBaseCombatWeapon *>(GetActiveWeapon()))
@@ -771,6 +811,17 @@ void CNEO_Player::CheckAimButtons()
 		else if (m_afButtonPressed & IN_AIM)
 		{
 			Weapon_SetZoom(!IsInAim());
+		}
+
+		if (pNeoWep->GetNeoWepBits() & NEO_WEP_SCOPEDWEAPON)
+		{
+			const int defaultFOV = GetDefaultFOV();
+			const int targetFOV = IsInScope() ? NeoAimFOV(defaultFOV, pNeoWep) : defaultFOV;
+			const int currentTargetFOV = (m_iFOV == 0) ? defaultFOV : m_iFOV;
+			if (currentTargetFOV != targetFOV || m_Local.m_flFOVRate != 0.0f)
+			{
+				SetFOV(this, targetFOV, 0.0f);
+			}
 		}
 	}
 	else
