@@ -13,6 +13,13 @@
 
 #ifdef CLIENT_DLL
 #include "ui/neo_hud_ghost_cap_point.h"
+#include "materialsystem/imaterialsystem.h"
+#include "neo_smoke_visual_state.h"
+#include "model_types.h"
+#include "clientleafsystem.h"
+#include "debugoverlay_shared.h"
+#include "view.h"
+#include <math.h>
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -29,6 +36,7 @@ static constexpr int NEO_GHOSTCAP_GRAPHICS_THINK_INTERVAL = 1;
 // anyways. These are in Hammer units.
 static constexpr float NEO_CAP_MIN_RADIUS = 8.0f;
 static constexpr float NEO_CAP_MAX_RADIUS = 10240.0f;
+static constexpr int INITIAL_RING_OPACITY = 128;
 
 static constexpr int NEO_FGD_TEAMNUM_ATTACKER = 0;
 static constexpr int NEO_FGD_TEAMNUM_DEFENDER = 1;
@@ -75,6 +83,22 @@ BEGIN_DATADESC(CNEOGhostCapturePoint)
 	DEFINE_OUTPUT(m_OnCap, "OnCap"),
 #endif
 END_DATADESC()
+
+enum NeoCapEdgeType
+{
+	NEO_CAP_EDGE_OFF = 0, 		// disabled
+	NEO_CAP_EDGE_LINE,			// show only a line around the capzone
+	NEO_CAP_EDGE_LINE_LOGO,		// show the line + a team logo
+
+	NEO_CAP_EDGE__TOTAL,
+};
+
+#ifdef CLIENT_DLL
+
+ConVar cl_neo_cap_zone_edge("cl_neo_cap_zone_edge", "2", FCVAR_ARCHIVE, "Cap zone edge rendering", true, 0, true, NEO_CAP_EDGE__TOTAL - 1);
+ConVar cl_neo_cap_ring_smoke_debug("cl_neo_cap_ring_smoke_debug", "0", FCVAR_CHEAT,
+	"Draw the smoke spheres that hide the cap zone ring (magenta) and the ring's render box while smoke overlaps it (yellow).");
+#endif
 
 CNEOGhostCapturePoint::CNEOGhostCapturePoint()
 {
@@ -142,6 +166,7 @@ int CNEOGhostCapturePoint::owningTeamAlternate() const
 
 void CNEOGhostCapturePoint::Spawn(void)
 {
+	Precache();
 	BaseClass::Spawn();
 
 	AddEFlags(EFL_FORCE_CHECK_TRANSMIT);
@@ -202,7 +227,11 @@ void CNEOGhostCapturePoint::Spawn(void)
 	SetContextThink(&CNEOGhostCapturePoint::Think_CheckMyRadius,
 		gpGlobals->curtime, "CheckMyRadius");
 #else
-	SetNextClientThink(gpGlobals->curtime + NEO_GHOSTCAP_GRAPHICS_THINK_INTERVAL);
+	m_pRingMaterial = materials->FindMaterial("effects/cap_zone_ring", TEXTURE_GROUP_CLIENT_EFFECTS);
+	m_pRingNsfMaterial = materials->FindMaterial("effects/cap_zone_ring_nsf", TEXTURE_GROUP_CLIENT_EFFECTS);
+	m_pRingJinraiMaterial = materials->FindMaterial("effects/cap_zone_ring_jinrai", TEXTURE_GROUP_CLIENT_EFFECTS);
+	AddToLeafSystem(RENDER_GROUP_TRANSLUCENT_ENTITY);
+	SetNextClientThink(CLIENT_THINK_ALWAYS);
 #endif
 }
 
@@ -280,23 +309,455 @@ void CNEOGhostCapturePoint::Think_CheckMyRadius(void)
 		gpGlobals->curtime + (1.0f / checksPerSecond), "CheckMyRadius");
 }
 #else
+// --- Cap ring vs smoke ---
+//
+// The ring and smoke grenades are both translucent and neither writes depth,
+// so which one covers the other only depends on the engine's translucent sort:
+// every renderable is filed under the nearest visible BSP leaf its render box
+// touches (nearer leaves draw later), then sorted by its bbox centre depth.
+//
+// While smoke overlaps the zone, the ring steers that sort so it always draws
+// right after the smoke:
+// - its render box also covers the smoke's render box, so its leaf is never
+//   farther than the smoke's (GetRenderBoundsWorldspace());
+// - its sort point is placed just in front of the smoke (GetRenderBounds()).
+// The ring therefore draws over the smoke, and ring vertices that are behind
+// the smoke are faded out on the CPU (NeoCapRing_SmokeVisibility()).
+
+// The occluding sphere follows the smoke's real expanding sphere (radius
+// 0 -> ~330 over SMOKESPHERE_EXPAND_TIME). The visibly opaque core is smaller
+// than that radius (density falls off towards the edge), so this scales it down.
+static constexpr float SMOKE_OCCLUDER_SCALE = 0.575f;
+// A smoke's expanding sphere never exceeds SMOKEGRENADE_PARTICLERADIUS *
+// NUM_PARTICLES_PER_DIMENSION (55 * 6) units (see smoke_fog_overlay.h).
+static constexpr float SMOKE_MAX_EXPAND_RADIUS = 330.0f;
+// While the smoke dissipates its fade goes 1 -> 0 but its radius stays the
+// same. It hides the ring fully down to SMOKE_FADE_SOLID, then less and less
+// until SMOKE_FADE_CLEAR, so the ring comes back before the smoke is gone.
+static constexpr float SMOKE_FADE_SOLID = 0.75f;
+static constexpr float SMOKE_FADE_CLEAR = 0.25f;
+// Length of smoke along the line of sight that hides the ring completely.
+static constexpr float SMOKE_FULL_OCCLUSION_DEPTH = 64.0f;
+// How far (along the view direction) in front of its nearest smoke the ring's
+// sort point is placed.
+static constexpr float SMOKE_SORT_BIAS = 1.0f;
+static constexpr int SMOKE_MAX_STEER_COUNT = 8;
+
+// Vertical extent of the ring geometry relative to the cap origin (the bar ring
+// spans +4..+12 and the logo ring +2..+18, see DrawModel()).
+static constexpr float RING_BOUNDS_BOTTOM = 0.0f;
+static constexpr float RING_BOUNDS_TOP = 20.0f;
+
+struct NeoCapSmokeOccluder_t
+{
+	Vector center;
+	float radius;
+	// 0 = doesn't hide the ring at all, 1 = hides it fully.
+	float strength;
+};
+
+// How much of the ring at worldPos is visible through the smoke occluders when
+// looked at from eyePos: 1 = fully visible, 0 = fully hidden.
+static float NeoCapRing_SmokeVisibility(const Vector& eyePos, const Vector& worldPos, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
+{
+	const Vector toPoint = worldPos - eyePos;
+	const float distanceToPoint = toPoint.Length();
+	if (distanceToPoint < 0.001f)
+	{
+		return 1.0f;
+	}
+	const Vector viewDirection = toPoint / distanceToPoint;
+
+	float visibility = 1.0f;
+	FOR_EACH_VEC(occluders, occluderIndex)
+	{
+		const NeoCapSmokeOccluder_t& occluder = occluders[occluderIndex];
+
+		// Intersect the line of sight with the sphere: entry/exit distances
+		// along it are centerAlongRay -/+ halfChord.
+		const Vector eyeToCenter = occluder.center - eyePos;
+		const float centerAlongRay = DotProduct(eyeToCenter, viewDirection);
+		const float centerToRaySqr = eyeToCenter.LengthSqr() - centerAlongRay * centerAlongRay;
+		const float halfChordSqr = occluder.radius * occluder.radius - centerToRaySqr;
+		if (halfChordSqr <= 0.0f)
+		{
+			continue;
+		}
+		const float halfChord = sqrtf(halfChordSqr);
+
+		// Only the smoke between the eye and the ring point hides it.
+		const float smokeStart = max(centerAlongRay - halfChord, 0.0f);
+		const float smokeEnd = min(centerAlongRay + halfChord, distanceToPoint);
+		if (smokeEnd <= smokeStart)
+		{
+			continue;
+		}
+
+		const float occlusion = clamp((smokeEnd - smokeStart) / SMOKE_FULL_OCCLUSION_DEPTH, 0.0f, 1.0f);
+		visibility *= 1.0f - occluder.strength * occlusion;
+	}
+
+	return visibility;
+}
+
 // Purpose: Set up clientside HUD graphics for capzone.
 void CNEOGhostCapturePoint::ClientThink(void)
 {
 	BaseClass::ClientThink();
 
-	// If we haven't set up capzone HUD graphics yet
-	if (!m_pHUDCapPoint)
+	// Every frame, before the leaf system's PreRender, so the render box and
+	// sort point follow smokes as they appear and disappear.
+	UpdateSmokeSteering();
+
+	if (gpGlobals->curtime >= m_flNextHudUpdateTime)
 	{
-		m_pHUDCapPoint = new CNEOHud_GhostCapPoint("hudCapZone");
+		m_flNextHudUpdateTime = gpGlobals->curtime + NEO_GHOSTCAP_GRAPHICS_THINK_INTERVAL;
+
+		// If we haven't set up capzone HUD graphics yet
+		if (!m_pHUDCapPoint)
+		{
+			m_pHUDCapPoint = new CNEOHud_GhostCapPoint("hudCapZone");
+		}
+
+		m_pHUDCapPoint->SetPos(GetAbsOrigin());
+		m_pHUDCapPoint->SetRadius(m_flCapzoneRadius);
+		m_pHUDCapPoint->SetTeam(owningTeamAlternate());
+		m_pHUDCapPoint->SetVisible(m_bIsActive);
 	}
 
-	m_pHUDCapPoint->SetPos(GetAbsOrigin());
-	m_pHUDCapPoint->SetRadius(m_flCapzoneRadius);
-	m_pHUDCapPoint->SetTeam(owningTeamAlternate());
-	m_pHUDCapPoint->SetVisible(m_bIsActive);
+	SetNextClientThink(CLIENT_THINK_ALWAYS);
+}
 
-	SetNextClientThink(gpGlobals->curtime + NEO_GHOSTCAP_GRAPHICS_THINK_INTERVAL);
+// Collects the smoke grenades overlapping the zone and the union of their
+// render boxes. The overlap test uses the smoke's maximum size, so the set
+// doesn't change while the smoke expands.
+void CNEOGhostCapturePoint::UpdateSmokeSteering()
+{
+	const bool hadSteerSmokes = !m_SteerSmokes.IsEmpty();
+	const Vector oldSteerMins = m_vecSteerMins;
+	const Vector oldSteerMaxs = m_vecSteerMaxs;
+
+	m_SteerSmokes.RemoveAll();
+	Vector steerMins, steerMaxs;
+	ClearBounds(steerMins, steerMaxs);
+
+	if (m_bIsActive && cl_neo_cap_zone_edge.GetInt() != NEO_CAP_EDGE_OFF)
+	{
+		const Vector2D capOrigin2D = GetAbsOrigin().AsVector2D();
+		const float maxOverlapDistance = m_flCapzoneRadius + SMOKE_MAX_EXPAND_RADIUS * SMOKE_OCCLUDER_SCALE;
+
+		for (int smokeIndex = 0; smokeIndex < NeoGetSmokeGrenadeCount(); smokeIndex++)
+		{
+			C_BaseEntity *pSmoke = NeoGetSmokeGrenade(smokeIndex);
+
+			// Returns false until the smoke's volume has formed.
+			NeoSmokeGrenadeVisualState_t state;
+			if (!NeoGetSmokeGrenadeVisualState(pSmoke, state))
+			{
+				continue;
+			}
+
+			// The ring is a low, flat circle but the smoke extends as far in Z
+			// as in XY, so test overlap in the XY plane only.
+			if (capOrigin2D.DistTo(state.center.AsVector2D()) > maxOverlapDistance)
+			{
+				continue;
+			}
+
+			AddPointToBounds(state.boundsMins, steerMins, steerMaxs);
+			AddPointToBounds(state.boundsMaxs, steerMins, steerMaxs);
+
+			// Layers of one grenade (sv_neo_smoke_bloom_layers) share an origin:
+			// keep only one of them.
+			bool isAnotherLayer = false;
+			FOR_EACH_VEC(m_SteerSmokes, steerIndex)
+			{
+				if (m_SteerSmokes[steerIndex].center.DistToSqr(state.center) < 1.0f)
+				{
+					isAnotherLayer = true;
+					break;
+				}
+			}
+
+			if (!isAnotherLayer && m_SteerSmokes.Count() < SMOKE_MAX_STEER_COUNT)
+			{
+				SteerSmoke_t& steerSmoke = m_SteerSmokes[m_SteerSmokes.AddToTail()];
+				steerSmoke.hSmoke = pSmoke;
+				steerSmoke.center = state.center;
+			}
+		}
+	}
+
+	const bool hasSteerSmokes = !m_SteerSmokes.IsEmpty();
+	if (hasSteerSmokes)
+	{
+		// Smoke boxes can wobble a little from frame to frame; only re-file the
+		// ring into the leaves when its box has to grow. A box bigger than
+		// needed is harmless and is dropped once no smoke overlaps any more.
+		const bool fitsOldBox = hadSteerSmokes
+			&& steerMins.x >= oldSteerMins.x && steerMins.y >= oldSteerMins.y && steerMins.z >= oldSteerMins.z
+			&& steerMaxs.x <= oldSteerMaxs.x && steerMaxs.y <= oldSteerMaxs.y && steerMaxs.z <= oldSteerMaxs.z;
+		if (fitsOldBox)
+		{
+			return;
+		}
+
+		m_vecSteerMins = steerMins;
+		m_vecSteerMaxs = steerMaxs;
+	}
+	else if (!hadSteerSmokes)
+	{
+		return;
+	}
+
+	if (RenderHandle() != INVALID_CLIENT_RENDER_HANDLE)
+	{
+		ClientLeafSystem()->RenderableChanged(RenderHandle());
+	}
+}
+
+bool CNEOGhostCapturePoint::ShouldDraw()
+{
+	return m_bIsActive;
+}
+
+RenderGroup_t CNEOGhostCapturePoint::GetRenderGroup()
+{
+	return RENDER_GROUP_TRANSLUCENT_ENTITY;
+}
+
+// The leaf system and frustum culling use this box. While smoke overlaps the
+// zone it also covers the smoke's box, so the ring's nearest leaf is never
+// farther than the smoke's and the ring is drawn after it.
+void CNEOGhostCapturePoint::GetRenderBoundsWorldspace(Vector& mins, Vector& maxs)
+{
+	const Vector& origin = GetAbsOrigin();
+	const float r = m_flCapzoneRadius;
+	mins = origin + Vector(-r, -r, RING_BOUNDS_BOTTOM);
+	maxs = origin + Vector(r, r, RING_BOUNDS_TOP);
+
+	if (!m_SteerSmokes.IsEmpty())
+	{
+		VectorMin(mins, m_vecSteerMins, mins);
+		VectorMax(maxs, m_vecSteerMaxs, maxs);
+	}
+}
+
+// GetRenderBoundsWorldspace() is overridden, so this local box is only used
+// for the translucent sort (CClientLeafSystem::SortEntities()), which orders
+// renderables in one leaf by the depth of the box centre. While smoke overlaps
+// the zone, the centre is placed just in front of the nearest smoke's centre
+// for the view being set up, so the ring is drawn right after it.
+void CNEOGhostCapturePoint::GetRenderBounds(Vector& mins, Vector& maxs)
+{
+	const float r = m_flCapzoneRadius;
+	mins = Vector(-r, -r, RING_BOUNDS_BOTTOM);
+	maxs = Vector(r, r, RING_BOUNDS_TOP);
+
+	if (m_SteerSmokes.IsEmpty())
+	{
+		return;
+	}
+
+	const Vector& viewOrigin = CurrentViewOrigin();
+	const Vector& viewForward = CurrentViewForward();
+	const Vector& renderOrigin = GetRenderOrigin();
+
+	float sortDepth = DotProduct(renderOrigin + (mins + maxs) * 0.5f - viewOrigin, viewForward);
+	FOR_EACH_VEC(m_SteerSmokes, steerIndex)
+	{
+		const float smokeDepth = DotProduct(m_SteerSmokes[steerIndex].center - viewOrigin, viewForward);
+		sortDepth = min(sortDepth, smokeDepth - SMOKE_SORT_BIAS);
+	}
+
+	mins = maxs = viewOrigin + viewForward * sortDepth - renderOrigin;
+}
+
+int CNEOGhostCapturePoint::DrawModel(int flags)
+{
+	// Never draw into the shadow/SSAO depth passes.
+	if (flags & (STUDIO_SHADOWDEPTHTEXTURE | STUDIO_SSAODEPTHTEXTURE)) {
+		return 0;
+	}
+
+	int cl_neo_cap_zone_edge_value = cl_neo_cap_zone_edge.GetInt();
+
+	if (!m_bIsActive || !m_pRingMaterial || !m_pRingJinraiMaterial || !m_pRingNsfMaterial || cl_neo_cap_zone_edge_value == NEO_CAP_EDGE_OFF) {
+		return 0;
+	}
+
+	// Mirror the arrow color logic from CNEOHud_GhostCapPoint::DrawNeoHudElement exactly
+	const int capTeam = owningTeamAlternate();
+	Color ringColor = (capTeam == TEAM_ANY) ? COLOR_SPEC : ((capTeam == TEAM_JINRAI) ? COLOR_JINRAI : COLOR_NSF);
+
+	auto *player = C_NEO_Player::GetLocalNEOPlayer();
+
+	const Vector& capOrigin = GetAbsOrigin();
+	int ringOpacity = INITIAL_RING_OPACITY;
+	constexpr float MAX_VISIBILITY_RANGE = 768.0f;
+
+	if (player)
+	{
+		const int playerTeam = player->GetTeamNumber();
+		const bool playerIsPlaying = (playerTeam == TEAM_JINRAI || playerTeam == TEAM_NSF);
+
+		if (playerIsPlaying && capTeam != TEAM_ANY && playerTeam != capTeam)
+		{
+			ringColor = COLOR_RED;
+		}
+
+		const Vector& playerOrigin = player->GetAbsOrigin();
+		const float distanceToCap = max(0.f, playerOrigin.DistTo(capOrigin) - m_flCapzoneRadius);
+
+		if (distanceToCap > MAX_VISIBILITY_RANGE) {
+			return 0; // Don't draw the ring if the player is too far away
+		}
+
+		// smooth fade out of ring opacity based on distance to player
+		const float opacityCoef = distanceToCap / MAX_VISIBILITY_RANGE;
+		ringOpacity = static_cast<int>(INITIAL_RING_OPACITY * (1.0f - opacityCoef));
+	}
+
+	ringColor[3] = ringOpacity;
+
+	// The smokes overlapping the zone have already been drawn (see
+	// UpdateSmokeSteering()); ring vertices behind them are faded out.
+	CUtlVector<NeoCapSmokeOccluder_t> smokeOccluders;
+	const bool debugSmoke = cl_neo_cap_ring_smoke_debug.GetBool();
+	FOR_EACH_VEC(m_SteerSmokes, steerIndex)
+	{
+		NeoSmokeGrenadeVisualState_t state;
+		if (!NeoGetSmokeGrenadeVisualState(m_SteerSmokes[steerIndex].hSmoke.Get(), state))
+		{
+			continue;
+		}
+
+		NeoCapSmokeOccluder_t occluder;
+		occluder.center = state.center;
+		occluder.radius = state.expandRadius * SMOKE_OCCLUDER_SCALE;
+		occluder.strength = RemapValClamped(state.fade, SMOKE_FADE_CLEAR, SMOKE_FADE_SOLID, 0.0f, 1.0f);
+		if (occluder.radius <= 0.0f || occluder.strength <= 0.0f)
+		{
+			continue;
+		}
+		smokeOccluders.AddToTail(occluder);
+
+		if (debugSmoke)
+		{
+			NDebugOverlay::Sphere(occluder.center, occluder.radius, 255, 0, 255, true, 0.0f);
+		}
+	}
+
+	if (debugSmoke && !m_SteerSmokes.IsEmpty())
+	{
+		Vector boundsMins, boundsMaxs;
+		GetRenderBoundsWorldspace(boundsMins, boundsMaxs);
+		NDebugOverlay::Box(vec3_origin, boundsMins, boundsMaxs, 255, 255, 0, 0, 0.0f);
+	}
+
+	// draw bars ring
+	constexpr float SEGMENT_SIZE = 8.0f;
+	constexpr float RING_BOTTOM = 4.0f;
+
+	const int segments = (int)round(M_PI_F * 2.0f * m_flCapzoneRadius / SEGMENT_SIZE);
+	const float zBottom = capOrigin.z + RING_BOTTOM;
+	const float radius = m_flCapzoneRadius;
+
+	CMatRenderContextPtr pRenderContext(materials);
+	pRenderContext->Bind(m_pRingMaterial);
+	IMesh *pMesh = pRenderContext->GetDynamicMesh(true);
+	CMeshBuilder meshBuilder;
+	meshBuilder.Begin(pMesh, MATERIAL_QUADS, segments);
+
+	DrawBarRing(meshBuilder, segments, zBottom, SEGMENT_SIZE, radius, capOrigin, ringColor, smokeOccluders);
+
+	meshBuilder.End(false, true);
+
+	if (cl_neo_cap_zone_edge_value != NEO_CAP_EDGE_LINE_LOGO || capTeam == TEAM_ANY) {
+		return 1;
+	}
+
+	// draw logo ring
+	constexpr float LOGO_SIZE = 16.0f;
+	constexpr float LOGO_BOTTOM = 2.0f;
+	const float logoRadius = m_flCapzoneRadius - 1.0f;
+	// draw logo only 3 or 5 times
+	const int LOGO_SEGMENTS = m_flCapzoneRadius > 128.0f ? 5 : 3;
+	const float zLogoBottom = capOrigin.z + LOGO_BOTTOM;
+
+	pRenderContext->Bind(capTeam == TEAM_JINRAI ? m_pRingJinraiMaterial : m_pRingNsfMaterial);
+	IMesh* pMeshTeam = pRenderContext->GetDynamicMesh(true);
+	CMeshBuilder meshBuilderTeam;
+	meshBuilderTeam.Begin(pMeshTeam, MATERIAL_QUADS, LOGO_SEGMENTS);
+
+	DrawLogoRing(meshBuilderTeam, LOGO_SEGMENTS, zLogoBottom, LOGO_SIZE, logoRadius, capOrigin, ringColor, smokeOccluders);
+
+	meshBuilderTeam.End(false, true);
+
+	return 1;
+}
+
+void CNEOGhostCapturePoint::DrawBarRing(CMeshBuilder& builder, int segments, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
+{
+	// for portal effect add currentRotationInRad to angle0, maybe use it for the cap effect?
+	//constexpr float ROTATION_SPEED = 45.0f;
+	//const float currentRotationInRad = ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
+	constexpr float CIRCLE_LENGTH = M_PI_F * 2.0f;
+
+	for (int i = 0; i < segments; i++)
+	{
+		const float angle0 = ((float)i / segments) * CIRCLE_LENGTH;
+		const float angle1 = ((float)(i + 1) / segments) * CIRCLE_LENGTH;
+		DrawSegment(builder, angle0, angle1, zBottom, zBottom + segmentSize, radius, capOrigin, ringColor, occluders);
+	}
+}
+
+void CNEOGhostCapturePoint::DrawLogoRing(CMeshBuilder& builder, int segmentsToFill, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
+{
+	constexpr float ROTATION_SPEED = 5.0f;
+	constexpr float CIRCLE_LENGTH = M_PI_F * 2.0f;
+	const float currentRotationInRad = ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
+	// calculate the number of segments to fill based on the segment size and radius
+	const int segmentsCountBySize = (int)round(CIRCLE_LENGTH * radius / segmentSize);
+
+	for (int i = 0; i < segmentsToFill; i++)
+	{
+		const float angle0 = ((float)i / segmentsToFill) * CIRCLE_LENGTH + currentRotationInRad;
+		// we take angle0 and add angle increment based on single segment size to get angle1
+		// that way we are achieving a partial fill of the ring based on the segment size and radius
+		const float angle1 = angle0 + ((float)1 / segmentsCountBySize) * CIRCLE_LENGTH;
+		DrawSegment(builder, angle0, angle1, zBottom, zBottom + segmentSize, radius, capOrigin, ringColor, occluders);
+	}
+}
+
+void CNEOGhostCapturePoint::DrawSegment(CMeshBuilder& builder, float angle0, float angle1, float zBottom, float zTop, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
+{
+	const float cos0 = cosf(angle0), sin0 = sinf(angle0);
+	const float cos1 = cosf(angle1), sin1 = sinf(angle1);
+
+	const Vector& eyePos = CurrentViewOrigin();
+
+	auto emitVertex = [&](float cosAngle, float sinAngle, float z, float u, float v)
+	{
+		const Vector position(capOrigin.x + cosAngle * radius, capOrigin.y + sinAngle * radius, z);
+
+		int alpha = ringColor.a();
+		if (!occluders.IsEmpty())
+		{
+			alpha = (int)(alpha * NeoCapRing_SmokeVisibility(eyePos, position, occluders));
+		}
+
+		builder.Position3f(position.x, position.y, position.z);
+		builder.Normal3f(cosAngle, sinAngle, 0.0f);
+		builder.Color4ub(ringColor.r(), ringColor.g(), ringColor.b(), alpha);
+		builder.TexCoord2f(0, u, v);
+		builder.AdvanceVertex();
+	};
+
+	emitVertex(cos0, sin0, zBottom, 0.0f, 1.0f);
+	emitVertex(cos1, sin1, zBottom, 1.0f, 1.0f);
+	emitVertex(cos1, sin1, zTop, 1.0f, 0.0f);
+	emitVertex(cos0, sin0, zTop, 0.0f, 0.0f);
 }
 #endif
 
@@ -305,6 +766,12 @@ void CNEOGhostCapturePoint::Precache(void)
 	BaseClass::Precache();
 
 	AddEFlags(EFL_FORCE_CHECK_TRANSMIT);
+
+	#ifdef CLIENT_DLL
+	PrecacheMaterial("effects/cap_zone_ring");
+	PrecacheMaterial("effects/cap_zone_ring_nsf");
+	PrecacheMaterial("effects/cap_zone_ring_jinrai");
+	#endif
 }
 
 #ifdef GAME_DLL
