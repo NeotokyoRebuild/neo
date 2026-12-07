@@ -240,7 +240,7 @@ if(OS_WINDOWS)
     )
 
     add_link_options(
-        /DYNAMICBASE:NO
+        /CETCOMPAT
         /NODEFAULTLIB:libc
         /NODEFAULTLIB:libcd
     )
