@@ -8,6 +8,7 @@
 #include "bot/behavior/neo_bot_ctg_seek.h"
 #include "bot/behavior/neo_bot_ctg_enemy.h"
 #include "bot/behavior/neo_bot_jgr_seek.h"
+#include "bot/behavior/neo_bot_koth_seek.h"
 #include "bot/neo_bot_memory_sound_combat.h"
 #include "bot/neo_bot_path_compute.h"
 #include "nav_mesh.h"
@@ -188,6 +189,9 @@ ActionResult< CNEOBot >	CNEOBotSeekAndDestroy::OnStart( CNEOBot *me, Action< CNE
 //---------------------------------------------------------------------------------------------
 ActionResult< CNEOBot >	CNEOBotSeekAndDestroy::Update( CNEOBot *me, float interval )
 {
+	if (NEORules()->GetGameType() == NEO_GAME_TYPE_KOTH && !neo_bot_disable_seek_and_destroy.GetBool())
+		return SuspendFor(new CNEOBotKothSeek, "Seeking the KOTH objective");
+
 	// Bots respawn mid-round in JGR, so the switch cannot wait for the pre-round freeze
 	if ( NEORules()->GetGameType() == NEO_GAME_TYPE_JGR )
 	{
