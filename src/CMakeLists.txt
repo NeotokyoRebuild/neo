@@ -240,6 +240,7 @@ if(OS_WINDOWS)
     )
 
     add_link_options(
+        /CETCOMPAT
         /NODEFAULTLIB:libc
         /NODEFAULTLIB:libcd
     )
