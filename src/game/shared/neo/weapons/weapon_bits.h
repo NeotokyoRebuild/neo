@@ -10,7 +10,7 @@
 	X(GHOST, 		ghost, 			"Ghost", 							WEP_TYPE_NIL) \
 	X(FRAG_GRENADE, grenade, 		"Grenade", 							WEP_TYPE_THROWABLE) \
 	X(JITTE, 		jitte, 			"Jitte", 							WEP_TYPE_SMG) \
-	X_ALT(JITTE_S, 	jittes, 		"Jitte (with scope)", "jittescoped",WEP_TYPE_SMG) \
+	X_ALT(JITTE_S, 	jittes, 		"Jitte Silenced", "jittescoped",WEP_TYPE_SMG) \
 	X(KNIFE, 		knife, 			"Knife", 							WEP_TYPE_NIL) \
 	X(KYLA, 		kyla, 			"Kyla", 							WEP_TYPE_PISTOL) \
 	X_ALT(M41, 		mosok, 			"Mosok", "m41", 					WEP_TYPE_RIFLE) \
