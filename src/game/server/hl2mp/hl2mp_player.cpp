@@ -1970,6 +1970,9 @@ bool CHL2MP_Player::IsThreatAimingTowardMe( CBaseEntity* threat, float cosTolera
 	// is the player pointing at me?
 	player->EyeVectors( &forward );
 
+#ifdef NEO
+	to.NormalizeInPlace();
+#endif
 	if ( DotProduct( to, forward ) > cosTolerance )
 	{
 		return true;
