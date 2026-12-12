@@ -67,7 +67,7 @@ void CNeoLoading::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 void CNeoLoading::ResetSizes(const int wide, const int tall)
 {
-	// In 1080p, g_uiCtx.layout.iDefRowTall == 40, g_uiCtx.iMarginX = 10, g_iAvatar = 64,
+	// In 1080p, m_uiCtx.layout.iDefRowTall == 40 and m_uiCtx.iMarginX = 10,
 	// other resolution scales up/down from it
 	m_uiCtx.layout.iDefRowTall = tall / 27;
 	m_iRowsInScreen = (tall * 0.85f) / m_uiCtx.layout.iDefRowTall;

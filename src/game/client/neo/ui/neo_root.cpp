@@ -7,22 +7,16 @@
 #include "vgui/ISurface.h"
 #include "vgui/IVGui.h"
 #include "ienginevgui.h"
-#include <engine/IEngineSound.h>
 #include "filesystem.h"
 #include "neo_version_info.h"
 #include "cdll_client_int.h"
 #include <steam/steam_api.h>
 #include <steam/isteammatchmaking.h>
-#include <vgui_avatarimage.h>
 #include <IGameUIFuncs.h>
-#include <voice_status.h>
-#include <c_playerresource.h>
-#include <ivoicetweak.h>
 #include "tier1/interface.h"
 #include <ctime>
 #include "ui/neo_loading.h"
 #include "ui/neo_utils.h"
-#include "neo_gamerules.h"
 #include "neo_misc.h"
 #include "neo_theme.h"
 #include "neo_player_shared.h"
@@ -43,10 +37,7 @@ using namespace vgui;
 // the dll and that we don't call Sys_LoadModule over and over again.
 static CDllDemandLoader g_GameUIDLL("GameUI");
 
-extern ConVar neo_name;
-extern ConVar cl_onlysteamnick;
 extern ConVar cl_neo_streamermode;
-extern ConVar neo_clantag;
 
 CNeoRoot *g_pNeoRoot = nullptr;
 void NeoToggleconsole();
@@ -62,13 +53,11 @@ inline int g_iRowsInScreen;
 
 namespace {
 
-int g_iAvatar = 64;
 int g_iRootSubPanelWide = 600;
 constexpr wchar_t WSZ_GAME_TITLE1[] = L"neAtBkyoC";
 constexpr wchar_t WSZ_GAME_TITLE1_a[] = L"neAtBkyo";
 constexpr wchar_t WSZ_GAME_TITLE1_b[] = L"C";
 constexpr wchar_t WSZ_GAME_TITLE2[] = L"Hrebuild";
-#define SZ_WEBSITE "https://neotokyorebuild.github.io"
 
 const wchar_t *TABLE_HEADERS_SERVERBROWSER[GSIW__TOTAL] = {
 	L"Lock", L"VAC", L"Name", L"IP Address", L"Map", L"Players", L"Ping", L"Tags",
@@ -105,29 +94,6 @@ enum ENeoPopup
 };
 
 ConCommand neo_toggleconsole("neo_toggleconsole", NeoToggleconsole, "toggle the console", FCVAR_DONTRECORD);
-
-struct YMD
-{
-	YMD(const struct tm tm)
-		: year(tm.tm_year + 1900)
-		, month(tm.tm_mon + 1)
-		, day(tm.tm_mday)
-	{
-	}
-
-	bool operator==(const YMD &other) const
-	{
-		return year == other.year && month == other.month && day == other.day;
-	}
-	bool operator!=(const YMD &other) const
-	{
-		return !(*this == other);
-	}
-
-	int year;
-	int month;
-	int day;
-};
 
 }
 
@@ -413,44 +379,12 @@ CNeoRoot::CNeoRoot(VPANEL parent)
 		m_serverBrowser[i].m_pSortCtx = &m_sortCtx;
 	}
 
-	// If news.txt doesn't exists, it'll just give 1970-01-01 which will always be different to ymdNow anyway
-	const long lFileTime = filesystem->GetFileTime("news.txt");
-	const time_t ttFileTime = lFileTime;
-	struct tm tmFileStruct;
-	const struct tm tmFile = *(Plat_localtime(&ttFileTime, &tmFileStruct));
-	const YMD ymdFile{tmFile};
-
-	struct tm tmNowStruct;
-	const time_t tNow = time(nullptr);
-	const struct tm tmNow = *(Plat_localtime(&tNow, &tmNowStruct));
-	const YMD ymdNow{tmNow};
-
-	// Read the cached file regardless of needing update or not
-	if (filesystem->FileExists("news.txt"))
-	{
-		CUtlBuffer buf(0, 0, CUtlBuffer::TEXT_BUFFER | CUtlBuffer::READ_ONLY);
-		if (filesystem->ReadFile("news.txt", nullptr, buf))
-		{
-			ReadNewsFile(buf);
-		}
-	}
-	if (ymdFile != ymdNow)
-	{
-		ISteamHTTP *http = steamapicontext->SteamHTTP();
-		HTTPRequestHandle httpReqHdl = http->CreateHTTPRequest(k_EHTTPMethodGET, SZ_WEBSITE "/news.txt");
-		SteamAPICall_t httpReqCallback;
-		http->SendHTTPRequest(httpReqHdl, &httpReqCallback);
-		m_ccallbackHttp.Set(httpReqCallback, this, &CNeoRoot::HTTPCallbackRequest);
-	}
-
 	ServerBlacklistRead(SERVER_BLACKLIST_DEFFILE);
 
 	SetKeyBoardInputEnabled(true);
 	SetMouseInputEnabled(true);
 	UpdateControls();
 	ivgui()->AddTickSignal(GetVPanel(), 200);
-	ListenForGameEvent("server_spawn");
-	ListenForGameEvent("game_newmap");
 
 	vgui::IScheme *pScheme = vgui::scheme()->GetIScheme(neoscheme);
 	ApplySchemeSettings(pScheme);
@@ -460,7 +394,6 @@ CNeoRoot::~CNeoRoot()
 {
 	if (g_pNeoRoot->m_pFileIODialog) g_pNeoRoot->m_pFileIODialog->DeletePanel();
 	m_panelCaptureInput->DeletePanel();
-	if (m_avImage) delete m_avImage;
 	NeoSettingsDeinit(&m_ns);
 
 	m_gameui = nullptr;
@@ -488,7 +421,6 @@ void CNeoRoot::UpdateControls()
 	V_memset(g_uiCtx.iYOffset, 0, sizeof(g_uiCtx.iYOffset));
 	V_memset(g_uiCtx.iXOffset, 0, sizeof(g_uiCtx.iXOffset));
 	m_ns.bBack = false;
-	m_bShowBrowserLabel = false;
 	RequestFocus();
 	m_panelCaptureInput->RequestFocus();
 	InvalidateLayout();
@@ -529,13 +461,12 @@ void CNeoRoot::ApplySchemeSettings(IScheme *pScheme)
 		g_uiCtx.fonts[i].hdl = pScheme->GetFont(FONT_NAMES[i], true);
 	}
 
-	// In 1080p, g_uiCtx.layout.iDefRowTall == 40, g_uiCtx.iMarginX = 10, g_iAvatar = 64,
+	// In 1080p, g_uiCtx.layout.iDefRowTall == 40 and g_uiCtx.iMarginX = 10,
 	// other resolution scales up/down from it
 	g_uiCtx.layout.iDefRowTall = tall / 27;
 	g_iRowsInScreen = (tall * 0.85f) / g_uiCtx.layout.iDefRowTall;
 	g_uiCtx.iMarginX = wide / 192;
 	g_uiCtx.iMarginY = tall / 108;
-	g_iAvatar = wide / 30;
 	const float flWide = static_cast<float>(wide);
 	m_flWideAs43 = static_cast<float>(tall) * (4.0f / 3.0f);
 	if (m_flWideAs43 > flWide) m_flWideAs43 = flWide;
@@ -613,19 +544,6 @@ void CNeoRoot::OnTick()
 			m_serverPlayers.UpdateSortedList();
 			m_headerModFlagsPlayers = 0;
 		}
-	}
-}
-
-void CNeoRoot::FireGameEvent(IGameEvent *event)
-{
-	const char *type = event->GetName();
-	if (Q_strcmp(type, "server_spawn") == 0)
-	{
-		g_pVGuiLocalize->ConvertANSIToUnicode(event->GetString("hostname"), m_wszHostname, sizeof(m_wszHostname));
-	}
-	else if (Q_strcmp(type, "game_newmap") == 0)
-	{
-		g_pVGuiLocalize->ConvertANSIToUnicode(event->GetString("mapname"), m_wszMap, sizeof(m_wszMap));
 	}
 }
 
@@ -1080,146 +998,6 @@ void CNeoRoot::MainLoopRoot(const MainLoopParam param)
 		surface()->DrawSetTextFont(g_uiCtx.fonts[NeoUI::FONT_NTNORMAL].hdl);
 	}
 
-#if 0	// NEO TODO (Adam) place the current player info in the top right corner maybe?
-	{
-		surface()->DrawSetTextColor(g_uiCtx.colors.activeFg);
-		ISteamUser *steamUser = steamapicontext->SteamUser();
-		ISteamFriends *steamFriends = steamapicontext->SteamFriends();
-		if (steamUser && steamFriends)
-		{
-			const int iSteamPlaceXStart = iRightXPos;
-
-			// Draw player info (top left corner)
-			const CSteamID steamID = steamUser->GetSteamID();
-			if (!m_avImage)
-			{
-				m_avImage = new CAvatarImage;
-				m_avImage->SetAvatarSteamID(steamID, k_EAvatarSize64x64);
-			}
-			m_avImage->SetPos(iSteamPlaceXStart + g_uiCtx.iMarginX, iRightSideYStart + g_uiCtx.iMarginY);
-			m_avImage->SetSize(g_iAvatar, g_iAvatar);
-			m_avImage->Paint();
-
-			wchar_t wszDisplayName[NEO_MAX_DISPLAYNAME];
-			GetClNeoDisplayName(wszDisplayName, neo_name.GetString(), neo_clantag.GetString(),
-					(cl_onlysteamnick.GetBool()) ? CL_NEODISPLAYNAME_FLAG_ONLYSTEAMNICK : CL_NEODISPLAYNAME_FLAG_NONE);
-
-			const char *szNeoName = neo_name.GetString();
-			const bool bUseNeoName = (szNeoName && szNeoName[0] != '\0' && !cl_onlysteamnick.GetBool());
-
-			int iMainTextWidth, iMainTextHeight;
-			surface()->DrawSetTextFont(g_uiCtx.fonts[NeoUI::FONT_NTHEADING].hdl);
-			surface()->GetTextSize(g_uiCtx.fonts[NeoUI::FONT_NTHEADING].hdl, wszDisplayName, iMainTextWidth, iMainTextHeight);
-
-			const int iMainTextStartPosX = g_uiCtx.iMarginX + g_iAvatar + g_uiCtx.iMarginX;
-			surface()->DrawSetTextPos(iSteamPlaceXStart + iMainTextStartPosX, iRightSideYStart + g_uiCtx.iMarginY);
-			surface()->DrawPrintText(wszDisplayName, V_wcslen(wszDisplayName));
-
-			if (bUseNeoName)
-			{
-				char szTextBuf[64];
-				V_sprintf_safe(szTextBuf, "(Steam name: %s)", steamFriends->GetPersonaName());
-				wchar_t wszTextBuf[64] = {};
-				g_pVGuiLocalize->ConvertANSIToUnicode(szTextBuf, wszTextBuf, sizeof(wszTextBuf));
-
-				int iSteamSubTextWidth, iSteamSubTextHeight;
-				surface()->DrawSetTextFont(g_uiCtx.fonts[NeoUI::FONT_NTNORMAL].hdl);
-				surface()->GetTextSize(g_uiCtx.fonts[NeoUI::FONT_NTNORMAL].hdl, wszTextBuf, iSteamSubTextWidth, iSteamSubTextHeight);
-
-				const int iRightOfNicknameXPos = iSteamPlaceXStart + iMainTextStartPosX + iMainTextWidth + g_uiCtx.iMarginX;
-				// If we have space on the right, set it, otherwise on top of nickname
-				if ((iRightOfNicknameXPos + iSteamSubTextWidth) < param.wide)
-				{
-					surface()->DrawSetTextPos(iRightOfNicknameXPos, iRightSideYStart + g_uiCtx.iMarginY);
-				}
-				else
-				{
-					surface()->DrawSetTextPos(iSteamPlaceXStart + iMainTextStartPosX,
-											  iRightSideYStart - iSteamSubTextHeight);
-				}
-				surface()->DrawPrintText(wszTextBuf, V_strlen(szTextBuf));
-			}
-
-			static constexpr const wchar_t *WSZ_PERSONA_STATES[k_EPersonaStateMax] = {
-				L"Offline", L"Online", L"Busy", L"Away", L"Snooze", L"Trading", L"Looking to play"
-			};
-			const auto eCurStatus = steamFriends->GetPersonaState();
-			int iStatusTall = 0;
-			if (eCurStatus != k_EPersonaStateMax)
-			{
-				wchar_t wszStatusTotal[48];
-				const int iStatusTotalSize = V_swprintf_safe(wszStatusTotal, L"%ls%ls",
-								WSZ_PERSONA_STATES[static_cast<int>(eCurStatus)],
-								cl_neo_streamermode.GetBool() ? L" [Streamer mode on]" : L"");
-				const int iStatusTextStartPosY = g_uiCtx.iMarginY + iMainTextHeight + g_uiCtx.iMarginY;
-
-				[[maybe_unused]] int iStatusWide;
-				surface()->DrawSetTextFont(g_uiCtx.fonts[NeoUI::FONT_NTNORMAL].hdl);
-				surface()->GetTextSize(g_uiCtx.fonts[NeoUI::FONT_NTNORMAL].hdl, wszStatusTotal, iStatusWide, iStatusTall);
-				surface()->DrawSetTextPos(iSteamPlaceXStart + iMainTextStartPosX,
-										  iRightSideYStart + iStatusTextStartPosY);
-				surface()->DrawPrintText(wszStatusTotal, iStatusTotalSize);
-			}
-
-			// Put the news title in either from avatar or text end Y position
-			const int iTextTotalTall = iMainTextHeight + iStatusTall;
-			iRightSideYStart += (g_uiCtx.iMarginX * 2) + ((iTextTotalTall > g_iAvatar) ? iTextTotalTall : g_iAvatar);
-		}
-	}
-#endif
-
-#if 0 // NEO TODO (Adam) some kind of drop down for the news section, better position the current server info etc.
-	g_uiCtx.dPanel.x = iRightXPos;
-	g_uiCtx.dPanel.y = iRightSideYStart;
-	if (IsInGame())
-	{
-		g_uiCtx.dPanel.wide = m_flWideAs43 * 0.7f;
-	}
-	else
-	{
-		g_uiCtx.dPanel.wide = GetWide() - iRightXPos - (g_uiCtx.iMarginX * 2);
-	}
-	NeoUI::BeginSection();
-	{
-		if (IsInGame())
-		{
-			// Show the current server's information
-			NeoUI::Label(L"Hostname:", m_wszHostname);
-			NeoUI::Label(L"Map:", m_wszMap);
-			NeoUI::Label(L"Game mode:", NEO_GAME_TYPE_DESC_STRS[NEORules()->GetGameType()].wszStr);
-			// TODO: more info, g_PR, scoreboard stuff, etc...
-		}
-		else
-		{
-			// Show the news
-			NeoUI::SwapFont(NeoUI::FONT_NTHEADING);
-			NeoUI::Label(L"News");
-			NeoUI::SwapFont(NeoUI::FONT_NTNORMAL);
-
-			g_uiCtx.eButtonTextStyle = NeoUI::TEXTSTYLE_LEFT;
-			g_uiCtx.colors.normalBg = COLOR_TRANSPARENT;
-			for (int i = 0; i < m_iNewsSize; ++i)
-			{
-				if (NeoUI::Button(m_news[i].wszTitle).bPressed)
-				{
-					NeoUI::OpenURL(SZ_WEBSITE, m_news[i].szSitePath);
-					m_bShowBrowserLabel = true;
-				}
-			}
-
-			if (m_bShowBrowserLabel)
-			{
-				surface()->DrawSetTextColor(Color(178, 178, 178, 178));
-				NeoUI::Label(L"Link opened in your web browser");
-				surface()->DrawSetTextColor(COLOR_WHITE);
-			}
-
-			g_uiCtx.eButtonTextStyle = NeoUI::TEXTSTYLE_CENTER;
-			g_uiCtx.colors.normalBg = COLOR_NEOPANELACCENTBG;
-		}
-	}
-	NeoUI::EndSection();
-#endif
 	NeoMP3::State *mps = NeoMP3::GetState();
 	if (mps->iSongsSize > 0)
 	{
@@ -3155,75 +2933,6 @@ void CNeoRoot::MainLoopPopup(const MainLoopParam param)
 			}
 		}
 		NeoUI::EndSection();
-	}
-}
-
-void CNeoRoot::HTTPCallbackRequest(HTTPRequestCompleted_t *request, bool bIOFailure)
-{
-	ISteamHTTP *http = steamapicontext->SteamHTTP();
-	if (request->m_bRequestSuccessful && !bIOFailure)
-	{
-		uint32 unBodySize = 0;
-		http->GetHTTPResponseBodySize(request->m_hRequest, &unBodySize);
-
-		if (unBodySize > 0)
-		{
-			uint8 *pData = new uint8[unBodySize + 1];
-			http->GetHTTPResponseBodyData(request->m_hRequest, pData, unBodySize);
-
-			CUtlBuffer buf(0, 0, CUtlBuffer::TEXT_BUFFER);
-			buf.CopyBuffer(pData, unBodySize);
-			filesystem->WriteFile("news.txt", nullptr, buf);
-			ReadNewsFile(buf);
-
-			delete[] pData;
-		}
-	}
-	http->ReleaseHTTPRequest(request->m_hRequest);
-}
-
-void CNeoRoot::ReadNewsFile(CUtlBuffer &buf)
-{
-	buf.SeekGet(CUtlBuffer::SEEK_HEAD, 0);
-	m_iNewsSize = 0;
-	while (buf.IsValid() && m_iNewsSize < MAX_NEWS)
-	{
-		// TSV row: Path\tDate\tTitle
-		char szLine[512] = {};
-		buf.GetLine(szLine, ARRAYSIZE(szLine) - 1);
-		char *pszDate = strchr(szLine, '\t');
-		if (!pszDate)
-		{
-			continue;
-		}
-
-		*pszDate = '\0';
-		++pszDate;
-		if (!*pszDate)
-		{
-			continue;
-		}
-
-		char *pszTitle = strchr(pszDate, '\t');
-		if (!pszTitle)
-		{
-			continue;
-		}
-
-		*pszTitle = '\0';
-		++pszTitle;
-		if (!*pszTitle)
-		{
-			continue;
-		}
-
-		V_strcpy_safe(m_news[m_iNewsSize].szSitePath, szLine);
-		wchar_t wszDate[12];
-		wchar_t wszTitle[235];
-		g_pVGuiLocalize->ConvertANSIToUnicode(pszDate, wszDate, sizeof(wszDate));
-		g_pVGuiLocalize->ConvertANSIToUnicode(pszTitle, wszTitle, sizeof(wszTitle));
-		V_swprintf_safe(m_news[m_iNewsSize].wszTitle, L"%ls: %ls", wszDate, wszTitle);
-		++m_iNewsSize;
 	}
 }
 
