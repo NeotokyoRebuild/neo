@@ -933,6 +933,12 @@ void CNEOBot::Update()
 
 	UpdateVisionMode();
 	BaseClass::Update();
+
+	// Hold fire until the scope is up
+	if (IsInAim() && !HasAimedAccuracy())
+	{
+		ReleaseFireButton();
+	}
 }
 
 //-----------------------------------------------------------------------------------------------------
