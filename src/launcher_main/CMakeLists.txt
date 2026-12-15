@@ -53,10 +53,13 @@ if(OS_LINUX)
     )
 
     # main.cpp defines __wrap_fopen/__wrap_fopen64 which reference __real_fopen/__real_fopen64
+    # and also __wrap_open/__wrap_open64 which reference __real_open/__real_open64
     target_link_options(launcher_main
         PRIVATE
             -Wl,--wrap=fopen
             -Wl,--wrap=fopen64
+            -Wl,--wrap=open
+            -Wl,--wrap=open64
     )
 endif()
 

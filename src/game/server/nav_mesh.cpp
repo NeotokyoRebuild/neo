@@ -485,6 +485,16 @@ void CNavMesh::AllocateGrid( float minX, float maxX, float minY, float maxY )
 {
 	m_grid.RemoveAll();
 
+	if ( !IsFinite( minX ) || !IsFinite( maxX ) || !IsFinite( minY ) || !IsFinite( maxY ) )
+	{
+		minX = maxX = minY = maxY = 0.0f;
+	}
+
+	minX = clamp( minX, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
+	maxX = clamp( maxX, minX, MAX_COORD_FLOAT );
+	minY = clamp( minY, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
+	maxY = clamp( maxY, minY, MAX_COORD_FLOAT );
+
 	m_minX = minX;
 	m_minY = minY;
 
@@ -516,7 +526,11 @@ void CNavMesh::AddNavArea( CNavArea *area )
 	{
 		for( int x = loX; x <= hiX; ++x )
 		{
-			m_grid[ x + y*m_gridSizeX ].AddToTail( const_cast<CNavArea *>( area ) );
+			int iGrid = x + y*m_gridSizeX;
+			if ( !m_grid.IsValidIndex( iGrid ) )
+				continue;
+
+			m_grid[ iGrid ].AddToTail( const_cast<CNavArea *>( area ) );
 		}
 	}
 
@@ -594,7 +608,11 @@ void CNavMesh::RemoveNavArea( CNavArea *area )
 	{
 		for( int x = loX; x <= hiX; ++x )
 		{
-			m_grid[ x + y*m_gridSizeX ].FindAndRemove( area );
+			int iGrid = x + y*m_gridSizeX;
+			if ( !m_grid.IsValidIndex( iGrid ) )
+				continue;
+
+			m_grid[ iGrid ].FindAndRemove( area );
 		}
 	}
 
