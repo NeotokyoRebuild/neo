@@ -170,15 +170,25 @@ void BeginMultiWidgetHighlighter(const int iTotalWidgets)
 	if (bActive) c->uMultiHighlightFlags |= MULTIHIGHLIGHTFLAG_ACTIVE;
 }
 
-static void DrawBorder(const vgui::IntRect &rect)
+static int BorderMargin()
 {
-	const int iMargin = Max(static_cast<int>(FL_BORDER_RATIO * c->iMarginY), 1);
-	vgui::surface()->DrawSetColor(c->colors.hotBorder);
+	return Max(static_cast<int>(FL_BORDER_RATIO * c->iMarginY), 1);
+}
+
+static void DrawBorderColored(const vgui::IntRect &rect, const Color &color)
+{
+	const int iMargin = BorderMargin();
+	vgui::surface()->DrawSetColor(color);
 
 	vgui::surface()->DrawFilledRect(rect.x0, rect.y0, rect.x1, rect.y0 + iMargin); // top
 	vgui::surface()->DrawFilledRect(rect.x0, rect.y1 - iMargin, rect.x1, rect.y1); // bottom
 	vgui::surface()->DrawFilledRect(rect.x0, rect.y0, rect.x0 + iMargin, rect.y1); // left
 	vgui::surface()->DrawFilledRect(rect.x1 - iMargin, rect.y0, rect.x1, rect.y1); // right
+}
+
+static void DrawBorder(const vgui::IntRect &rect)
+{
+	DrawBorderColored(rect, c->colors.hotBorder);
 }
 
 void EndMultiWidgetHighlighter()
@@ -1234,6 +1244,27 @@ void EndWidget(const CurrentWidgetState &wdgState)
 			wdgState.bHot)
 	{
 		DrawBorder(c->rWidgetArea);
+	}
+
+	// NEO NOTE (nullsystem): outline hot or focused widgets inside highlighted rows
+	const bool bMultiActive = ((c->uMultiHighlightFlags & MULTIHIGHLIGHTFLAG_ACTIVE) != 0);
+	const bool bWidgetHotOrFocused = (wdgState.bHot && !wdgState.bActive) || (wdgState.bActive && bMultiActive);
+	const bool bRowHighlighted = (c->curRowFlags & (NEXTTABLEROWFLAG_SELECTED | NEXTTABLEROWFLAG__HOT)) ||
+		(c->uMultiHighlightFlags & (MULTIHIGHLIGHTFLAG_HOT | MULTIHIGHLIGHTFLAG_ACTIVE));
+
+	if (c->eMode == MODE_PAINT && bWidgetHotOrFocused && bRowHighlighted)
+	{
+		const bool bUseActiveFg = bMultiActive || ((c->curRowFlags & NEXTTABLEROWFLAG_SELECTED) != 0);
+		vgui::IntRect rInner = c->rWidgetArea;
+		const int iMargin = BorderMargin();
+		rInner.x0 += iMargin;
+		rInner.y0 += iMargin;
+		rInner.x1 -= iMargin;
+		rInner.y1 -= iMargin;
+		if (rInner.x1 > rInner.x0 && rInner.y1 > rInner.y0)
+		{
+			DrawBorderColored(rInner, bUseActiveFg ? c->colors.activeFg : c->colors.hotBorder);
+		}
 	}
 
 	++c->iWidget;
