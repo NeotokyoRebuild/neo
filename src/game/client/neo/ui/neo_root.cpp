@@ -242,13 +242,66 @@ void CNeoRootInput::PerformLayout()
 	SetFgColor(COLOR_TRANSPARENT);
 }
 
+// NEO NOTE (nullsystem): A dpad press comes through twice, once as the raw
+// dpad button and again as an emulated arrow key off the other input path.
+// Each press moved the hot widget twice, reproducible with
+// a Steam Controller.
+static constexpr float FL_HOT_DEDUPE_WINDOW = 0.2f;
+
+bool CNeoRootInput::TryRelayKeyCode(const vgui::KeyCode code)
+{
+	EHotDir eHotDir = HOTDIR_NONE;
+	switch (code)
+	{
+	case KEY_UP:
+	case KEY_XBUTTON_UP:
+	case STEAMCONTROLLER_DPAD_UP:
+		eHotDir = HOTDIR_UP;
+		break;
+	case KEY_DOWN:
+	case KEY_XBUTTON_DOWN:
+	case STEAMCONTROLLER_DPAD_DOWN:
+		eHotDir = HOTDIR_DOWN;
+		break;
+	case KEY_LEFT:
+	case KEY_XBUTTON_LEFT:
+	case STEAMCONTROLLER_DPAD_LEFT:
+		eHotDir = HOTDIR_LEFT;
+		break;
+	case KEY_RIGHT:
+	case KEY_XBUTTON_RIGHT:
+	case STEAMCONTROLLER_DPAD_RIGHT:
+		eHotDir = HOTDIR_RIGHT;
+		break;
+	default:
+		break;
+	}
+
+	if (eHotDir != HOTDIR_NONE && eHotDir == m_hotDirLast && code != m_hotKeyCodeLast &&
+			(gpGlobals->curtime - m_flHotTimeLast) < FL_HOT_DEDUPE_WINDOW)
+	{
+		return false;
+	}
+
+	m_pNeoRoot->OnRelayedKeyCodeTyped(code);
+
+	if (eHotDir != HOTDIR_NONE)
+	{
+		m_hotKeyCodeLast = code;
+		m_hotDirLast = eHotDir;
+		m_flHotTimeLast = gpGlobals->curtime;
+	}
+
+	return true;
+}
+
 void CNeoRootInput::OnKeyCodePressed(vgui::KeyCode code)
 {
 	if (code >= JOYSTICK_FIRST)
 	{
 		m_pressedKey = code;
 		m_flStartPressed = gpGlobals->curtime;
-		m_pNeoRoot->OnRelayedKeyCodeTyped(code);
+		TryRelayKeyCode(code);
 	}
 	else
 	{
@@ -264,7 +317,7 @@ void CNeoRootInput::OnTick()
 		if (m_pressedKey >= JOYSTICK_FIRST &&
 				((m_flStartPressed + FL_KEYDELAY_INTERVAL) < gpGlobals->curtime))
 		{
-			m_pNeoRoot->OnRelayedKeyCodeTyped(m_pressedKey);
+			TryRelayKeyCode(m_pressedKey);
 		}
 	}
 	else
@@ -282,7 +335,7 @@ void CNeoRootInput::OnKeyCodeTyped(vgui::KeyCode code)
 {
 	if (code < JOYSTICK_FIRST)
 	{
-		m_pNeoRoot->OnRelayedKeyCodeTyped(code);
+		TryRelayKeyCode(code);
 	}
 }
 

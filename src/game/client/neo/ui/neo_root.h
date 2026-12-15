@@ -37,6 +37,15 @@ struct NeoNewGame
 	bool bUseSteamNetworking = false;
 };
 
+enum EHotDir
+{
+	HOTDIR_NONE = -1,
+	HOTDIR_UP,
+	HOTDIR_DOWN,
+	HOTDIR_LEFT,
+	HOTDIR_RIGHT,
+};
+
 class CNeoRoot;
 // NEO JANK (nullsystem): This is really more of a workaround that
 // keyboard inputs are not sent to panels (even if they're marked
@@ -60,9 +69,15 @@ public:
 	void OnKeyCodeTyped(vgui::KeyCode code) final;
 	void OnKeyTyped(wchar_t unichar) final;
 	void OnThink();
+	bool TryRelayKeyCode(const vgui::KeyCode code);
 	CNeoRoot *m_pNeoRoot = nullptr;
 	vgui::KeyCode m_pressedKey = BUTTON_CODE_NONE;
 	float m_flStartPressed = 0.0f;
+	// NEO NOTE (nullsystem): dedup the double dpad press, reproducible with
+	// a Steam Controller
+	vgui::KeyCode m_hotKeyCodeLast = BUTTON_CODE_NONE;
+	EHotDir m_hotDirLast = HOTDIR_NONE;
+	float m_flHotTimeLast = 0.0f;
 };
 
 enum RootState
