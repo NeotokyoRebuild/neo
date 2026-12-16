@@ -1035,7 +1035,6 @@ target_sources_grouped(
     ${CMAKE_SOURCE_DIR}/public/materialsystem/imaterial.h
     ${CMAKE_SOURCE_DIR}/public/materialsystem/imaterialsystem.h
     ${CMAKE_SOURCE_DIR}/public/materialsystem/imaterialvar.h
-    ${CMAKE_SOURCE_DIR}/public/mathlib/amd3dx.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/bumpvects.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/compressed_light_cube.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/compressed_vector.h

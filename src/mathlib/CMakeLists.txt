@@ -78,15 +78,6 @@ if(OS_LINUX OR OS_MACOS)
     )
 endif()
 
-if(OS_WINDOWS OR OS_LINUX)
-	target_sources_grouped(
-		TARGET mathlib
-		NAME "Source Files"
-		FILES			
-		3dnow.cpp
-	)
-endif()
-
 target_sources_grouped(
     TARGET mathlib
     NAME Public Header Files
@@ -115,15 +106,6 @@ target_sources_grouped(
 	${CMAKE_SOURCE_DIR}/public/mathlib/vplane.h
 )
 
-if(OS_WINDOWS OR OS_LINUX)
-	target_sources_grouped(
-		TARGET mathlib
-		NAME "Public Header Files"
-		FILES			
-		${CMAKE_SOURCE_DIR}/public/mathlib/amd3dx.h
-	)
-endif()
-
 target_sources_grouped(
     TARGET mathlib
     NAME "Header Files"
@@ -132,11 +114,3 @@ target_sources_grouped(
 	sse.h
 )
 
-if(OS_WINDOWS OR OS_LINUX)
-	target_sources_grouped(
-		TARGET mathlib
-		NAME "Header Files"
-		FILES			
-		3dnow.h
-	)
-endif()
