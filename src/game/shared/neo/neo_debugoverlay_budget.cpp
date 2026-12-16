@@ -409,6 +409,11 @@ public:
 		m_pReal->AddScreenTextOverlay2( flXPos, flYPos, iLine, flDuration, r, g, b, a, text );
 	}
 
+	void DrawMesh( const DebugOverlayMeshDesc_t &meshDesc ) override
+	{
+		m_pReal->DrawMesh( meshDesc );
+	}
+
 private:
 	IVDebugOverlay *m_pReal;
 };
