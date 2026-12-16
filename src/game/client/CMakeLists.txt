@@ -1215,7 +1215,6 @@ target_sources_grouped(
     ${CMAKE_SOURCE_DIR}/public/materialsystem/imaterialvar.h
     ${CMAKE_SOURCE_DIR}/public/materialsystem/imesh.h
     ${CMAKE_SOURCE_DIR}/public/materialsystem/itexture.h
-    ${CMAKE_SOURCE_DIR}/public/mathlib/amd3dx.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/bumpvects.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/compressed_light_cube.h
     ${CMAKE_SOURCE_DIR}/public/mathlib/compressed_vector.h
