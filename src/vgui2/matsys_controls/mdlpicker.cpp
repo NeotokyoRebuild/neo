@@ -47,7 +47,22 @@ static bool SaveTgaAndAddToP4( unsigned char *pImage, ImageFormat imageFormat, i
 	// allocate a buffer to write the tga into
 	int iMaxTGASize = 1024 + (Width * Height * 4);
 	void *pTGA = malloc( iMaxTGASize );
+#ifdef NEO
+	// NEO NOTE (nullsystem): error: ‘pTGA’ may be used uninitialized [-Werror=maybe-uninitialized] warning
+	// But GCC 16 doesn't detect early return as a fix for it?
+	CUtlBuffer buffer;
+	if (pTGA)
+	{
+		buffer = CUtlBuffer( pTGA, iMaxTGASize );
+	}
+	else
+	{
+		Error( "Cannot allocate memory for TGA buffer.\n" );
+		return false;
+	}
+#else
 	CUtlBuffer buffer( pTGA, iMaxTGASize );
+#endif
 
 	if( !TGAWriter::WriteToBuffer( pImage, buffer, Width, Height, imageFormat, IMAGE_FORMAT_BGRA8888 ) )
 	{
