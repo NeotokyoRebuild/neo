@@ -114,7 +114,7 @@ class CBaseNetworkable;
 
 
 #ifdef VALIDATE_DECLARE_CLASS
-#ifdef NEO // Unity build
+#ifdef NEO_UNITY // Unity build
 	#define CHECK_DECLARE_CLASS( DLLClassName, sendTable ) \
 		template <> int CheckDeclareClass_Access<sendTable::ignored>(sendTable::ignored *, const char *pIgnored) \
 		{ \

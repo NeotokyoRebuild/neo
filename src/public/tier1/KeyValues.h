@@ -355,8 +355,13 @@ private:
 	char	   m_bHasEscapeSequences; // true, if while parsing this KeyValue, Escape Sequences are used (default false)
 	char	   m_bEvaluateConditionals; // true, if while parsing this KeyValue, conditionals blocks are evaluated (default true)
 
+#ifdef NEO
+	unsigned char	   m_bLocalStringTable : 1; // true if we are using m_pLocalStringTable. Annoying requirement for backwards compat.
+	unsigned char	   m_bOwnsLocalStringTable : 1; // true if we allocated m_pLocalStringTable and must free it. Children share the root's table without owning it.
+#else
 	char	   m_bLocalStringTable : 1; // true if we are using m_pLocalStringTable. Annoying requirement for backwards compat.
 	char	   m_bOwnsLocalStringTable : 1; // true if we allocated m_pLocalStringTable and must free it. Children share the root's table without owning it.
+#endif
 	char	   m_unused : 6;
 
 	KeyValues *m_pPeer;	// pointer to next key in list
