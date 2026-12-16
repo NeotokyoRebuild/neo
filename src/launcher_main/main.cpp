@@ -740,7 +740,6 @@ static void WaitForDebuggerConnect( int argc, char *argv[], int time )
 #ifdef LINUX
 #include "neo_case_heal.h"
 #endif // LINUX
-#endif
 
 // The engine resolves |appid_243750| gameinfo mounts by opening the SDK Base
 // 2013 Multiplayer install path with the final word of the folder name
@@ -1079,4 +1078,5 @@ int main( int argc, char *argv[] )
 #error
 #endif // WIN32 || POSIX
 
+#endif
 #endif
