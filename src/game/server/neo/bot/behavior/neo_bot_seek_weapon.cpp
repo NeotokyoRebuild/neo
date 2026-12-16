@@ -168,7 +168,7 @@ CBaseEntity *FindNearestPrimaryWeapon( const CNEOBot *me, bool bAllowDropGhost, 
 	CBaseEntity *pEntity = nullptr;
 	while ( ( pEntity = gEntList.FindEntityByClassnameWithin( pEntity, "weapon_*", me->GetAbsOrigin(), flSearchRadius ) ) )
 	{
-		if ( pIgnoredWeapons && pIgnoredWeapons->Has( pEntity ) )
+		if ( ( pIgnoredWeapons && pIgnoredWeapons->Has( pEntity ) ) || me->IsKeepingOffDonatedWeapon( pEntity ) )
 		{
 			continue;
 		}

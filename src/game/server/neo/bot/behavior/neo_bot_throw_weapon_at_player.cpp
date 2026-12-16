@@ -57,6 +57,7 @@ ActionResult< CNEOBot >	CNEOBotThrowWeaponAtPlayer::Update( CNEOBot *me, float i
 
 	if ( me->GetBodyInterface()->IsHeadAimingOnTarget() )
 	{
+		me->SetDonatedWeapon( pPrimary );
 		me->PressDropButton();
 		return Done("Weapon dropped");
 	}

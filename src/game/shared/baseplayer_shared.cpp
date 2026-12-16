@@ -1484,11 +1484,7 @@ void CBasePlayer::PlayerUse ( void )
 #endif
 }
 
-#ifdef NEO
-ConVar	sv_suppress_viewpunch( "sv_suppress_viewpunch", "0", FCVAR_REPLICATED );
-#else
 ConVar	sv_suppress_viewpunch( "sv_suppress_viewpunch", "0", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 

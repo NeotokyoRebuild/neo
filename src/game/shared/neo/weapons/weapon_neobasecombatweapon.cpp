@@ -145,7 +145,8 @@ static const WeaponHandlingInfo_t handlingTable[] = {
 		{10.5, 6.0, -0.75, 0.0, -0.5, 0.5},
 	},
 	{NEO_WEP_M41,
-		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_PRECALCULATED, VECTOR_CONE_3DEGREES}}
+		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_PRECALCULATED, VECTOR_CONE_3DEGREES}},
+		{-0.5, -0.25, -0.6, 0.6},
 	},
 	{NEO_WEP_M41_L,
 		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_PRECALCULATED, VECTOR_CONE_3DEGREES}},
@@ -153,7 +154,8 @@ static const WeaponHandlingInfo_t handlingTable[] = {
 		{1.0, 2.5, -0.5, 0.0, -0.5, 0.5},
 	},
 	{NEO_WEP_M41_S,
-		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_PRECALCULATED, VECTOR_CONE_3DEGREES}}
+		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_PRECALCULATED, VECTOR_CONE_3DEGREES}},
+		{-0.5, -0.25, -0.6, 0.6},
 	},
 	{NEO_WEP_MILSO,
 		{{VECTOR_CONE_4DEGREES, VECTOR_CONE_7DEGREES, VECTOR_CONE_2DEGREES, VECTOR_CONE_4DEGREES}},
@@ -670,6 +672,26 @@ void CNEOBaseCombatWeapon::ItemHolsterFrame(void)
 	UpdateInaccuracy();
 }
 
+// Fire stays blocked this long past each frame while a rack plays out, as for a lowered weapon
+static constexpr float LOWERED_FIRE_HOLD = 0.2f;
+
+// A sequence that racks the weapon, such as a shotgun pump, plays out before the weapon lowers
+static bool IsRackPlaying(const CNEOBaseCombatWeapon *pWeapon)
+{
+	const Activity activity = pWeapon->GetActivity();
+	const bool bPump = activity == ACT_SHOTGUN_PUMP || activity == ACT_SHOTGUN_RELOAD_FINISH;
+
+	// The Supa-7 fire sequences end with a pump
+	const bool bFire = activity == ACT_VM_PRIMARYATTACK || activity == ACT_VM_SECONDARYATTACK;
+	const bool bSupaFire = bFire && (pWeapon->GetNeoWepBits() & NEO_WEP_SUPA7);
+	if (!bPump && !bSupaFire)
+	{
+		return false;
+	}
+
+	return !pWeapon->IsViewModelSequenceFinished();
+}
+
 // Handles lowering the weapon view model when character is sprinting
 void CNEOBaseCombatWeapon::ProcessAnimationEvents()
 {
@@ -699,6 +721,14 @@ void CNEOBaseCombatWeapon::ProcessAnimationEvents()
 	if (loweredCheck && !m_bInReload &&
 		(pOwner->IsSprinting() || pOwner->GetMoveType() == MOVETYPE_LADDER))
 	{
+		if (IsRackPlaying(this))
+		{
+			// Hold fire as a lowered weapon does, and lower once the sequence ends
+			m_flNextPrimaryAttack = Max(gpGlobals->curtime + LOWERED_FIRE_HOLD, m_flNextPrimaryAttack.Get());
+			m_flNextSecondaryAttack = m_flNextPrimaryAttack;
+			return;
+		}
+
 		m_bLowered = true;
 		next(ACT_VM_IDLE_LOWERED);
 	}
@@ -928,10 +958,14 @@ const Vector &CNEOBaseCombatWeapon::GetBulletSpread(void)
 	return cone;
 }
 
-extern ConVar sv_suppress_viewpunch;
-
 void CNEOBaseCombatWeapon::AddViewKick()
 {
+	#ifdef CLIENT_DLL
+	if (!prediction->IsFirstTimePredicted())
+	{
+		return;
+	}
+
 	auto owner = ToNEOPlayer(GetOwner());
 
 	if (!owner)
@@ -940,11 +974,7 @@ void CNEOBaseCombatWeapon::AddViewKick()
 	}
 
 	// Reset any existing viewkick so it doesn't accumulate
-	// TODO: Resetting viewpunch here doesn't just affect viewkick, but also aimpunch.
-	// This if-check is a temporary workaround until we can separate the two.
-	if (!sv_suppress_viewpunch.GetBool()) {
-		owner->ViewPunchReset();
-	}
+	owner->ViewKickReset();
 
 	auto kickInfo = m_weaponHandling.kickInfo;
 	float punchScale = sv_neo_dynamic_viewkick.GetBool() ? m_flAccuracyPenalty : 1.0f;
@@ -954,14 +984,7 @@ void CNEOBaseCombatWeapon::AddViewKick()
 	viewPunch.y = SharedRandomFloat(m_weaponSeeds.punchY, kickInfo.minY * punchScale, kickInfo.maxY * punchScale);
 	viewPunch.z = 0;
 
-	owner->ViewPunch(viewPunch);
-
-	#ifdef CLIENT_DLL
-
-	if (!prediction->IsFirstTimePredicted())
-	{
-		return;
-	}
+	owner->ViewKick(viewPunch);
 
 	auto recoilInfo = m_weaponHandling.recoilInfo;
 	float recoilScale = owner->IsInAim() ? recoilInfo.adsFactor : recoilInfo.hipFactor;
@@ -991,12 +1014,18 @@ void CNEOBaseCombatWeapon::DryFire()
 	m_flNextPrimaryAttack = gpGlobals->curtime + GetFastestDryRefireTime(); // SequenceDuration();
 }
 
-// An empty weapon idles on its empty sequence where the model has one, such as a pistol with its slide held back
+// An empty weapon idles, raised or lowered, on its empty sequence where the model has one,
+// such as a pistol with its slide held back
 bool CNEOBaseCombatWeapon::SendWeaponAnim(int iActivity)
 {
 	if (iActivity == ACT_VM_IDLE && UsesClipsForAmmo1() && m_iClip1 <= 0 && HasEmptyIdle())
 	{
 		iActivity = ACT_VM_IDLE_EMPTY;
+	}
+	else if (iActivity == ACT_VM_IDLE_LOWERED && UsesClipsForAmmo1() && m_iClip1 <= 0
+		&& SelectWeightedSequence(ACT_VM_IDLE_LOWERED_EMPTY) != ACTIVITY_NOT_AVAILABLE)
+	{
+		iActivity = ACT_VM_IDLE_LOWERED_EMPTY;
 	}
 
 	return BaseClass::SendWeaponAnim(iActivity);

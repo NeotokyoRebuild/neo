@@ -1655,7 +1655,7 @@ void CNEO_Player::PostThink(void)
 		}
 
 		auto observerMode = GetObserverMode();
-		if ((observerMode == OBS_MODE_DEATHCAM || observerMode == OBS_MODE_NONE) && gpGlobals->curtime >= (GetDeathTime() + DEATH_ANIMATION_TIME))
+		if ((observerMode == OBS_MODE_DEATHCAM || observerMode == OBS_MODE_NONE) && gpGlobals->curtime >= (GetDeathTime() + sv_neo_death_animation_time.GetFloat()))
 		{ 
 			SetObserverMode(OBS_MODE_IN_EYE);
 		}
@@ -3291,6 +3291,13 @@ bool CNEO_Player::ProcessTeamSwitchRequest(int iTeam)
 
 	m_flNextTeamChangeTime = gpGlobals->curtime + sv_neo_change_threshold_interval.GetFloat();
 	
+	// A living player can switch to spectator, and RemoveAllItems would delete the ghost with them
+	if (auto pGhost = GetNeoWepWithBits(this, NEO_WEP_GHOST))
+	{
+		pGhost->Drop(vec3_origin);
+		Weapon_Detach(pGhost);
+	}
+
 	RemoveAllItems(true);
 	ShowCrosshair(false);
 

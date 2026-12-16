@@ -273,7 +273,7 @@ ActionResult< CNEOBot > CNEOBotSeekAndDestroy::UpdateCommon( CNEOBot *me, float 
 				for (int i = 1; i <= gpGlobals->maxClients; i++)
 				{
 					CBasePlayer *pPlayer = UTIL_PlayerByIndex(i);
-					if (!pPlayer)
+					if (!pPlayer || !pPlayer->IsAlive())
 					{
 						continue;
 					}

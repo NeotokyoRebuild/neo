@@ -1083,6 +1083,7 @@ void C_NEO_Player::PreThink( void )
 	CheckPingButton(this);
 
 	ApplyAimPunch();
+	ApplyViewKick();
 
 	if (m_bInThermOpticCamo)
 	{
@@ -1272,10 +1273,18 @@ void C_NEO_Player::PostThink(void)
 			if (IsLocalPlayer() && GetDeathTime() != 0 && (GetTeamNumber() == TEAM_JINRAI || GetTeamNumber() == TEAM_NSF))
 			{
 				SetObserverMode(OBS_MODE_DEATHCAM);
-				// Fade out 8s to blackout + 2s full blackout
+				// Fade out to blackout, then hold the full blackout until the deathcam ends.
+				// The hold is clamped so the fade never outlasts the deathcam.
+				// CViewEffects::Fade drops a fade with zero duration at once, so the
+				// fade out lasts at least one fixed point step, even when the blackout
+				// covers the whole deathcam.
+				constexpr float MIN_FADE_OUT_TIME = 1.0f / static_cast<float>(1<<SCREENFADE_FRACBITS);
+				const float flDeathTime = sv_neo_death_animation_time.GetFloat();
+				const float flBlackoutTime = Min(sv_neo_death_blackout_time.GetFloat(), flDeathTime);
+				const float flFadeOutTime = Max(flDeathTime - flBlackoutTime, MIN_FADE_OUT_TIME);
 				ScreenFade_t sfade{
-					.duration = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * (DEATH_ANIMATION_TIME - 2.0f)),
-					.holdTime = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * 2.0f),
+					.duration = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * flFadeOutTime),
+					.holdTime = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * flBlackoutTime),
 					.fadeFlags = FFADE_OUT|FFADE_PURGE,
 					.r = 0,
 					.g = 0,
@@ -1295,14 +1304,14 @@ void C_NEO_Player::PostThink(void)
 		}
 
 		auto observerMode = GetObserverMode();
-		if (IsLocalPlayer() && observerMode == OBS_MODE_DEATHCAM && gpGlobals->curtime >= (GetDeathTime() + DEATH_ANIMATION_TIME))
+		if (IsLocalPlayer() && observerMode == OBS_MODE_DEATHCAM && gpGlobals->curtime >= (GetDeathTime() + sv_neo_death_animation_time.GetFloat()))
 		{
 			SetObserverMode(OBS_MODE_IN_EYE);
 			g_ClientVirtualReality.AlignTorsoAndViewToWeapon();
 
-			// Fade in 2s from blackout
+			// Fade in from blackout
 			ScreenFade_t sfade{
-				.duration = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * 2.0f),
+				.duration = static_cast<unsigned short>(static_cast<float>(1<<SCREENFADE_FRACBITS) * sv_neo_death_fadein_time.GetFloat()),
 				.holdTime = static_cast<unsigned short>(0),
 				.fadeFlags = FFADE_IN|FFADE_PURGE,
 				.r = 0,
@@ -1519,6 +1528,11 @@ void C_NEO_Player::CalcView( Vector &eyeOrigin, QAngle &eyeAngles,
 	float &zNear, float &zFar, float &fov )
 {
 	BaseClass::CalcView(eyeOrigin, eyeAngles, zNear, zFar, fov);
+
+	if (IsAlive() && !IsObserver())
+	{
+		eyeAngles += Lerp(gpGlobals->interpolation_amount, m_vecViewKickPrev, m_vecViewKickCurrent);
+	}
 }
 
 const QAngle &C_NEO_Player::EyeAngles()
@@ -2056,4 +2070,57 @@ void C_NEO_Player::ApplyAimPunch()
 	float springForceMagnitude = sv_neo_aimpunch_spring_constant.GetFloat() * gpGlobals->frametime;
 	springForceMagnitude = clamp(springForceMagnitude, 0.f, 2.f );
 	m_flAimPunchVel -= m_flAimPunchCurrent * springForceMagnitude;
+}
+
+ConVar cl_neo_viewkick_strength( "cl_neo_viewkick_strength", "0.2", FCVAR_ARCHIVE, "View kick strength", true, 0.2f, true, 1.0f );
+ConVar cl_neo_viewkick_spring_constant( "cl_neo_viewkick_spring_constant", "65.0", FCVAR_DEVELOPMENTONLY, "View kick spring constant", true, 0.0f, false, 0.0f );
+ConVar cl_neo_viewkick_damping( "cl_neo_viewkick_damping", "9.0", FCVAR_DEVELOPMENTONLY, "View kick damping", true, 0.0f, false, 0.0f );
+
+void C_NEO_Player::ViewKickReset()
+{
+	m_vecViewKickVel = vec3_angle;
+	m_vecViewKickCurrent = vec3_angle;
+}
+
+void C_NEO_Player::ViewKick( const QAngle &angleOffset )
+{
+	m_vecViewKickVel += angleOffset * 20.0 * cl_neo_viewkick_strength.GetFloat();
+}
+
+void C_NEO_Player::ApplyViewKick()
+{
+	if (!prediction->IsFirstTimePredicted())
+	{
+		return;
+	}
+
+	m_vecViewKickPrev = m_vecViewKickCurrent;
+
+	if ( m_vecViewKickCurrent.LengthSqr() > 0.001 || m_vecViewKickVel.LengthSqr() > 0.001 )
+	{
+		m_vecViewKickCurrent += m_vecViewKickVel * gpGlobals->frametime;
+		float damping = 1 - (cl_neo_viewkick_damping.GetFloat() * gpGlobals->frametime);
+
+		if ( damping < 0 )
+		{
+			damping = 0;
+		}
+		m_vecViewKickVel *= damping;
+
+		// torsional spring
+		float springForceMagnitude = cl_neo_viewkick_spring_constant.GetFloat() * gpGlobals->frametime;
+		springForceMagnitude = clamp(springForceMagnitude, 0.f, 2.f );
+		m_vecViewKickVel -= m_vecViewKickCurrent * springForceMagnitude;
+
+		// don't wrap around
+		m_vecViewKickCurrent.Init(
+			clamp(m_vecViewKickCurrent.x, -89.f, 89.f ),
+			clamp(m_vecViewKickCurrent.y, -179.f, 179.f ),
+			clamp(m_vecViewKickCurrent.z, -89.f, 89.f ) );
+	}
+	else
+	{
+		m_vecViewKickCurrent.Init( 0, 0, 0 );
+		m_vecViewKickVel.Init( 0, 0, 0 );
+	}
 }

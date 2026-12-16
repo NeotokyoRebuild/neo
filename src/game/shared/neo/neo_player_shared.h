@@ -20,6 +20,10 @@ extern ConVar sv_neo_ghost_delay_secs;
 extern ConVar sv_neo_ghost_view_distance;
 extern ConVar sv_neo_serverside_beacons;
 
+extern ConVar sv_neo_death_animation_time;
+extern ConVar sv_neo_death_blackout_time;
+extern ConVar sv_neo_death_fadein_time;
+
 extern ConVar sv_neo_spec_replace_player_bot_enable;
 extern ConVar sv_neo_spec_replace_player_afk_enable;
 extern ConVar sv_neo_spec_replace_player_min_exp;
@@ -297,6 +301,9 @@ extern bool IsThereRoomForLeanSlide(CNEO_Player *player,
 
 // Is the player allowed to aim zoom with a weapon of this type?
 bool IsAllowedToZoom(CNEOBaseCombatWeapon *pWep);
+
+// The point the use key aims for, and where the HUD marks a usable entity
+Vector GetUseTargetPos(CBaseEntity *pEntity);
 
 //ConVar sv_neo_resupply_anywhere("sv_neo_resupply_anywhere", "0", FCVAR_CHEAT | FCVAR_REPLICATED);
 

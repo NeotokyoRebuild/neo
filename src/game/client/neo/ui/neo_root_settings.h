@@ -74,6 +74,7 @@ struct NeoSettings
 		bool bTachiFullAutoPreferred;
 		int iBackground;
 		bool bTakingDamageSounds;
+		float flViewKickStrength;
 	};
 
 	struct Keys
@@ -178,6 +179,7 @@ struct NeoSettings
 
 		CrosshairInfo info;
 		XHairExportNotify eClipboardInfo;
+		bool bEnabled;
 		bool bNetworkCrosshair;
 		bool bInaccuracyInScope;
 		bool bFriendlyFireWarning;
@@ -288,6 +290,7 @@ struct NeoSettings
 		CONVARREF_DEF(cl_neo_hud_context_hint_highlight_player);
 		CONVARREF_DEF(cl_neo_equip_utility_priority);
 		CONVARREF_DEF(cl_neo_taking_damage_sounds);
+		CONVARREF_DEF(cl_neo_viewkick_strength);
 		CONVARREF_DEF(cl_neo_hud_scoreboard_padding);
 
 		// Multiplayer
@@ -351,6 +354,7 @@ struct NeoSettings
 		CONVARREF_DEF(cl_neo_crosshair_network);
 		CONVARREF_DEF(cl_neo_crosshair_scope_inaccuracy);
 		CONVARREF_DEF(cl_neo_crosshair_friendly_fire_warning);
+		CONVARREF_DEF(crosshair);
 
 		// Friendly Markers
 		CONVARREF_DEFNOGLOBALPTR(cl_neo_squad_marker);

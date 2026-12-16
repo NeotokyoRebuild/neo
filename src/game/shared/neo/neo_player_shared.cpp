@@ -65,6 +65,13 @@ ConVar sv_neo_ghost_view_distance("sv_neo_ghost_view_distance", "45.72", FCVAR_N
 ConVar sv_neo_ghost_delay_secs("sv_neo_ghost_delay_secs", "3.3", FCVAR_NOTIFY | FCVAR_REPLICATED,
 	"The delay in seconds until the ghost shows up after pick up.", true, 0.0, false, 0.0);
 
+ConVar sv_neo_death_animation_time("sv_neo_death_animation_time", "10", FCVAR_NOTIFY | FCVAR_REPLICATED,
+	"Seconds after death before the deathcam ends. In game modes with respawns, it is also the respawn delay.", true, 0.01f, true, 60.0f);
+ConVar sv_neo_death_blackout_time("sv_neo_death_blackout_time", "2", FCVAR_NOTIFY | FCVAR_REPLICATED,
+	"Seconds of full blackout at the end of the deathcam. The screen fades out over the rest of sv_neo_death_animation_time.", true, 0.0f, true, 60.0f);
+ConVar sv_neo_death_fadein_time("sv_neo_death_fadein_time", "2", FCVAR_NOTIFY | FCVAR_REPLICATED,
+	"Seconds to fade back in from the blackout when the deathcam ends.", true, 0.0f, true, 10.0f);
+
 ConVar sv_neo_serverside_beacons("sv_neo_serverside_beacons", "1", FCVAR_NOTIFY | FCVAR_REPLICATED,
 	"Whether ghost beacons should be processed server-side.", true, false, true, true);
 
@@ -846,6 +853,29 @@ bool CNEO_Player::ValidTakeoverTargetFor(CNEO_Player *pPlayerTakingOver)
 ConVar cl_neo_hud_context_hint_show_adjacent_interactable_objects("cl_neo_hud_context_hint_show_adjacent_interactable_objects", "1", FCVAR_ARCHIVE, "Show adjacent interactable objects", true, 0.f, true, 1.f);
 #endif // CLIENT_DLL
 extern ConVar sv_debug_player_use;
+
+Vector GetUseTargetPos(CBaseEntity *pEntity)
+{
+	if (!pEntity->IsBaseCombatWeapon())
+	{
+		return pEntity->CollisionProp()->WorldSpaceCenter();
+	}
+
+	// Position by mass center
+	const vcollide_t *pCollide = modelinfo->GetVCollide(pEntity->GetModelIndex());
+	if (!pCollide || pCollide->solidCount < 1)
+	{
+		return pEntity->CollisionProp()->WorldSpaceCenter();
+	}
+
+	Vector massCenterLocal;
+	physcollision->CollideGetMassCenter(pCollide->solids[0], &massCenterLocal);
+
+	Vector massCenterWorld;
+	VectorTransform(massCenterLocal, pEntity->EntityToWorldTransform(), massCenterWorld);
+	return massCenterWorld;
+}
+
 CBaseEntity *CNEO_Player::FindUseEntity()
 {
 	Vector forward;
@@ -942,7 +972,7 @@ CBaseEntity *CNEO_Player::FindUseEntity()
 	if ( pNearest )
 	{
 		// estimate nearest object by distance from the view vector
-		nearestDot = DotProduct((pNearest->CollisionProp()->WorldSpaceCenter() - searchCenter).Normalized(), forward);
+		nearestDot = DotProduct((GetUseTargetPos(pNearest) - searchCenter).Normalized(), forward);
 		if ( sv_debug_player_use.GetBool() )
 		{
 			Vector point;
@@ -968,7 +998,7 @@ CBaseEntity *CNEO_Player::FindUseEntity()
 		Vector point;
 		pObject->CollisionProp()->CalcNearestPoint( searchCenter, &point );
 		float dot = -1;
-		dot = DotProduct((pObject->CollisionProp()->WorldSpaceCenter() - searchCenter).Normalized(), forward);
+		dot = DotProduct((GetUseTargetPos(pObject) - searchCenter).Normalized(), forward);
 
 		if (addUseItemsToUseItemsList && IsUseableEntity(pObject, 0) && dot >= 0.8)
 		{
@@ -990,7 +1020,7 @@ CBaseEntity *CNEO_Player::FindUseEntity()
 
 #ifdef GAME_DLL
 		float dot = -1;
-		dot = DotProduct((pObject->CollisionProp()->WorldSpaceCenter() - searchCenter).Normalized(), forward);
+		dot = DotProduct((GetUseTargetPos(pObject) - searchCenter).Normalized(), forward);
 #endif // GAME_DLL
 
 		// Need to be looking at the object more or less

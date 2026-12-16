@@ -452,6 +452,7 @@ void NeoSettingsRestore(NeoSettings *ns, const NeoSettings::Keys::Flags flagsKey
 		pGeneral->bAutoDetectOBS = cvr->cl_neo_streamermode_autodetect_obs.GetBool();
 		pGeneral->bTachiFullAutoPreferred = cvr->cl_neo_tachi_prefer_auto.GetBool();
 		pGeneral->bTakingDamageSounds = cvr->cl_neo_taking_damage_sounds.GetBool();
+		pGeneral->flViewKickStrength = cvr->cl_neo_viewkick_strength.GetFloat();
 		pGeneral->iBackground = clamp(cvr->sv_unlockedchapters.GetInt(), 0, ns->iCBListSize - 1);
 		NeoSettingsBackgroundWrite(ns);
 		NeoUI::ResetTextures();
@@ -681,6 +682,7 @@ void NeoSettingsRestore(NeoSettings *ns, const NeoSettings::Keys::Flags flagsKey
 		{
 			ResetCrosshairToDefault(&pCrosshair->info, &pCrosshair->aeHipfireOpts);
 		}
+		pCrosshair->bEnabled = cvr->crosshair.GetBool();
 		pCrosshair->bPreviewDynamicAccuracy = false;
 		pCrosshair->eClipboardInfo = XHAIREXPORTNOTIFY_NONE;
 		pCrosshair->bNetworkCrosshair = cvr->cl_neo_crosshair_network.GetBool();
@@ -813,6 +815,7 @@ void NeoSettingsSave(const NeoSettings *ns)
 		cvr->cl_neo_tachi_prefer_auto.SetValue(pGeneral->bTachiFullAutoPreferred);
 		cvr->sv_unlockedchapters.SetValue(pGeneral->iBackground);
 		cvr->cl_neo_taking_damage_sounds.SetValue(pGeneral->bTakingDamageSounds);
+		cvr->cl_neo_viewkick_strength.SetValue(pGeneral->flViewKickStrength);
 		NeoSettingsBackgroundWrite(ns);
 	}
 	{
@@ -952,6 +955,7 @@ void NeoSettingsSave(const NeoSettings *ns)
 		const NeoSettings::Crosshair *pCrosshair = &ns->crosshair;
 		char szSequence[NEO_XHAIR_SEQMAX];
 		ExportCrosshair(const_cast<CrosshairInfo *>(&pCrosshair->info), szSequence);
+		cvr->crosshair.SetValue(pCrosshair->bEnabled);
 		cvr->cl_neo_crosshair.SetValue(szSequence);
 		cvr->cl_neo_crosshair_network.SetValue(pCrosshair->bNetworkCrosshair);
 		cvr->cl_neo_crosshair_scope_inaccuracy.SetValue(pCrosshair->bInaccuracyInScope);
@@ -1125,6 +1129,7 @@ void NeoSettings_General(NeoSettings *ns)
 	NeoUI::RingBoxBool(L"Weapon fastswitch", &pGeneral->bWeaponFastSwitch);
 	NeoUI::RingBoxBool(L"Taking damage sounds", &pGeneral->bTakingDamageSounds);
 	NeoUI::RingBox(L"Cap zone edge", CAP_ZONE_EDGE_LABELS, ARRAYSIZE(CAP_ZONE_EDGE_LABELS), &pGeneral->iCapZoneEdge);
+	NeoUI::Slider(L"View kick strength", &pGeneral->flViewKickStrength, 0.2f, 1.0f, 1, 0.1f);
 
 	NeoUI::Divider(L"MAIN MENU");
 	NeoUI::RingBox(L"Selected Background", const_cast<const wchar_t **>(ns->p2WszCBList), ns->iCBListSize, &pGeneral->iBackground);
@@ -1390,11 +1395,29 @@ void NeoSettings_Video(NeoSettings *ns)
 
 void NeoSettings_Crosshair(NeoSettings *ns)
 {
+	static constexpr int IENABLE_ROWS = 1;
 	static constexpr int IVIEW_ROWS = 5;
 	static constexpr int IMISC_ROWS = 4;
 	NeoSettings::Crosshair *pCrosshair = &ns->crosshair;
 
 	g_uiCtx.dPanel.y += g_uiCtx.dPanel.tall;
+	g_uiCtx.dPanel.tall = g_uiCtx.layout.iRowTall * IENABLE_ROWS;
+	NeoUI::BeginSection(pCrosshair->bEnabled ? NeoUI::SECTIONFLAG_NONE : NeoUI::SECTIONFLAG_DEFAULTFOCUS);
+	{
+		NeoUI::SetPerRowLayout(2, NeoUI::ROWLAYOUT_TWOSPLIT);
+		NeoUI::RingBoxBool(L"Crosshair", &pCrosshair->bEnabled);
+	}
+	NeoUI::EndSection();
+
+	g_uiCtx.dPanel.y += g_uiCtx.dPanel.tall;
+	if (!pCrosshair->bEnabled)
+	{
+		g_uiCtx.dPanel.tall = g_uiCtx.layout.iRowTall * (g_iRowsInScreen - IENABLE_ROWS);
+		NeoUI::BeginSection();
+		NeoUI::EndSection();
+		return;
+	}
+
 	g_uiCtx.dPanel.tall = g_uiCtx.layout.iRowTall * IVIEW_ROWS;
 
 	const int iXHairWep = static_cast<int>(pCrosshair->eXHairWep);
@@ -1536,7 +1559,7 @@ void NeoSettings_Crosshair(NeoSettings *ns)
 	NeoUI::EndSection();
 
 	g_uiCtx.dPanel.y += g_uiCtx.dPanel.tall;
-	g_uiCtx.dPanel.tall = g_uiCtx.layout.iRowTall * (g_iRowsInScreen - IVIEW_ROWS - IMISC_ROWS - 1);
+	g_uiCtx.dPanel.tall = g_uiCtx.layout.iRowTall * (g_iRowsInScreen - IENABLE_ROWS - IVIEW_ROWS - IMISC_ROWS - 1);
 	NeoUI::BeginSection(NeoUI::SECTIONFLAG_DEFAULTFOCUS);
 	{
 		NeoUI::SetPerRowLayout(2, NeoUI::ROWLAYOUT_TWOSPLIT);

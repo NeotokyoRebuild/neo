@@ -788,6 +788,32 @@ void CNEOBot::PhysicsSimulate(void)
 
 
 //-----------------------------------------------------------------------------------------------------
+// Give the recipient time to walk to the gift before the donor may take it back
+constexpr float DONATED_WEAPON_KEEP_OFF_TIME = 5.0f;
+
+void CNEOBot::SetDonatedWeapon(CBaseCombatWeapon* pWeapon)
+{
+	m_hDonatedWeapon = pWeapon;
+	m_donatedWeaponTimer.Start(DONATED_WEAPON_KEEP_OFF_TIME);
+}
+
+bool CNEOBot::IsKeepingOffDonatedWeapon(const CBaseEntity* pWeapon) const
+{
+	return pWeapon && pWeapon == m_hDonatedWeapon.Get() && !m_donatedWeaponTimer.IsElapsed();
+}
+
+bool CNEOBot::BumpWeapon(CBaseCombatWeapon* pWeapon)
+{
+	if (IsKeepingOffDonatedWeapon(pWeapon))
+	{
+		return false;
+	}
+
+	return BaseClass::BumpWeapon(pWeapon);
+}
+
+
+//-----------------------------------------------------------------------------------------------------
 void CNEOBot::Touch(CBaseEntity* pOther)
 {
 	BaseClass::Touch(pOther);
