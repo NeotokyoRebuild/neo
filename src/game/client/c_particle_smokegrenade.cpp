@@ -262,11 +262,16 @@ bool NeoGetSmokeGrenadeVisualState(C_BaseEntity *pEnt, NeoSmokeGrenadeVisualStat
 	const float expandRadius = pSmoke->GetExpandRadius();
 	const float expandFraction = expandRadius / maxRadius;
 
+	if (expandFraction <= 0.0f)
+	{
+		return false;
+	}
+
 	outState.center = pSmoke->m_SmokeBasePos;
 	outState.expandRadius = expandRadius;
 	// m_FadeAlpha is the time fade already multiplied by expandFraction
 	// (see Update()); undo that to get the pure fade.
-	outState.fade = (expandFraction > 0.01f) ? clamp(pSmoke->m_FadeAlpha / expandFraction, 0.0f, 1.0f) : 1.0f;
+	outState.fade = clamp(pSmoke->m_FadeAlpha / expandFraction, 0.0f, 1.0f);
 	pSmoke->GetParticleRenderBoundsWorldspace(outState.boundsMins, outState.boundsMaxs);
 	return true;
 }

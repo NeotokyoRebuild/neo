@@ -18,6 +18,7 @@
 #include "model_types.h"
 #include "clientleafsystem.h"
 #include "debugoverlay_shared.h"
+#include "smoke_fog_overlay.h"
 #include "view.h"
 #include <math.h>
 #endif
@@ -329,8 +330,8 @@ void CNEOGhostCapturePoint::Think_CheckMyRadius(void)
 // than that radius (density falls off towards the edge), so this scales it down.
 static constexpr float SMOKE_OCCLUDER_SCALE = 0.575f;
 // A smoke's expanding sphere never exceeds SMOKEGRENADE_PARTICLERADIUS *
-// NUM_PARTICLES_PER_DIMENSION (55 * 6) units (see smoke_fog_overlay.h).
-static constexpr float SMOKE_MAX_EXPAND_RADIUS = 330.0f;
+// NUM_PARTICLES_PER_DIMENSION (see smoke_fog_overlay.h).
+static const float SMOKE_MAX_EXPAND_RADIUS = SMOKEPARTICLE_SIZE * NUM_PARTICLES_PER_DIMENSION;
 // While the smoke dissipates its fade goes 1 -> 0 but its radius stays the
 // same. It hides the ring fully down to SMOKE_FADE_SOLID, then less and less
 // until SMOKE_FADE_CLEAR, so the ring comes back before the smoke is gone.
@@ -343,10 +344,18 @@ static constexpr float SMOKE_FULL_OCCLUSION_DEPTH = 64.0f;
 static constexpr float SMOKE_SORT_BIAS = 1.0f;
 static constexpr int SMOKE_MAX_STEER_COUNT = 8;
 
-// Vertical extent of the ring geometry relative to the cap origin (the bar ring
-// spans +4..+12 and the logo ring +2..+18, see DrawModel()).
-static constexpr float RING_BOUNDS_BOTTOM = 0.0f;
-static constexpr float RING_BOUNDS_TOP = 20.0f;
+// ring bar segments sizes
+static constexpr float SEGMENT_SIZE = 8.0f;
+static constexpr float RING_BOTTOM = 4.0f;
+// ring logo segments sizes
+static constexpr float LOGO_SIZE = 16.0f;
+static constexpr float LOGO_BOTTOM = 2.0f;
+static constexpr float LOGO_ROTATION_SPEED = 5.0f;
+
+
+// lowest and highest Z of the ring's render box, relative to the capzone origin.
+static const float RING_BOUNDS_BOTTOM = LOGO_BOTTOM;
+static const float RING_BOUNDS_TOP = LOGO_BOTTOM + LOGO_SIZE;
 
 struct NeoCapSmokeOccluder_t
 {
@@ -392,7 +401,8 @@ static float NeoCapRing_SmokeVisibility(const Vector& eyePos, const Vector& worl
 		{
 			continue;
 		}
-
+		// NEO TODO: for future thermals update Smoke particles, while still visible, are much less so in thermals, and while the cap ring itself 
+		// is very difficult to see in thermals, you can see the cutoff point if you look closely in certain situations.
 		const float occlusion = clamp((smokeEnd - smokeStart) / SMOKE_FULL_OCCLUSION_DEPTH, 0.0f, 1.0f);
 		visibility *= 1.0f - occluder.strength * occlusion;
 	}
@@ -656,9 +666,6 @@ int CNEOGhostCapturePoint::DrawModel(int flags)
 	}
 
 	// draw bars ring
-	constexpr float SEGMENT_SIZE = 8.0f;
-	constexpr float RING_BOTTOM = 4.0f;
-
 	const int segments = (int)round(M_PI_F * 2.0f * m_flCapzoneRadius / SEGMENT_SIZE);
 	const float zBottom = capOrigin.z + RING_BOTTOM;
 	const float radius = m_flCapzoneRadius;
@@ -678,8 +685,6 @@ int CNEOGhostCapturePoint::DrawModel(int flags)
 	}
 
 	// draw logo ring
-	constexpr float LOGO_SIZE = 16.0f;
-	constexpr float LOGO_BOTTOM = 2.0f;
 	const float logoRadius = m_flCapzoneRadius - 1.0f;
 	// draw logo only 3 or 5 times
 	const int LOGO_SEGMENTS = m_flCapzoneRadius > 128.0f ? 5 : 3;
@@ -700,8 +705,8 @@ int CNEOGhostCapturePoint::DrawModel(int flags)
 void CNEOGhostCapturePoint::DrawBarRing(CMeshBuilder& builder, int segments, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
 {
 	// for portal effect add currentRotationInRad to angle0, maybe use it for the cap effect?
-	//constexpr float ROTATION_SPEED = 45.0f;
-	//const float currentRotationInRad = ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
+	//constexpr float BAR_ROTATION_SPEED = 45.0f;
+	//const float currentRotationInRad = BAR_ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
 	constexpr float CIRCLE_LENGTH = M_PI_F * 2.0f;
 
 	for (int i = 0; i < segments; i++)
@@ -714,9 +719,8 @@ void CNEOGhostCapturePoint::DrawBarRing(CMeshBuilder& builder, int segments, flo
 
 void CNEOGhostCapturePoint::DrawLogoRing(CMeshBuilder& builder, int segmentsToFill, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders)
 {
-	constexpr float ROTATION_SPEED = 5.0f;
 	constexpr float CIRCLE_LENGTH = M_PI_F * 2.0f;
-	const float currentRotationInRad = ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
+	const float currentRotationInRad = LOGO_ROTATION_SPEED * gpGlobals->curtime * (M_PI_F / 180.0f);
 	// calculate the number of segments to fill based on the segment size and radius
 	const int segmentsCountBySize = (int)round(CIRCLE_LENGTH * radius / segmentSize);
 
