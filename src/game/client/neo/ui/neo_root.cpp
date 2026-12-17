@@ -4,6 +4,7 @@
 
 #include "vgui/ILocalize.h"
 #include "vgui/IPanel.h"
+#include "vgui/ISystem.h"
 #include "vgui/ISurface.h"
 #include "vgui/IVGui.h"
 #include "ienginevgui.h"
@@ -1939,7 +1940,7 @@ void CNeoRoot::MainLoopServerBrowser(const MainLoopParam param)
 												.x = g_uiCtx.iMouseAbsX,
 												.y = g_uiCtx.iMouseAbsY,
 												.wide = NeoUI::SuitableWideByWStr(L"Add to blacklist", NeoUI::SUITABLEWIDE_POPUP),
-												.tall = g_uiCtx.layout.iDefRowTall * 2,
+												.tall = g_uiCtx.layout.iDefRowTall * 3,
 											});
 
 									// NetAdrIsFavorite cached here for the popup
@@ -2169,6 +2170,15 @@ void CNeoRoot::MainLoopServerBrowser(const MainLoopParam param)
 			if (pGameServer)
 			{
 				AddToBlacklist(pGameServer);
+			}
+			NeoUI::ClosePopup();
+		}
+		if (NeoUI::Button(L"Copy address").bPressed)
+		{
+			if (pGameServer)
+			{
+				const char *szAddress = pGameServer->m_NetAdr.GetConnectionAddressString();
+				system()->SetClipboardText(szAddress, V_strlen(szAddress));
 			}
 			NeoUI::ClosePopup();
 		}
@@ -2802,7 +2812,7 @@ void CNeoRoot::MainLoopServerDetails(const MainLoopParam param)
 		{
 			NeoUI::SwapFont(NeoUI::FONT_NTNORMAL);
 			g_uiCtx.eButtonTextStyle = NeoUI::TEXTSTYLE_CENTER;
-			NeoUI::SetPerRowLayout(5);
+			NeoUI::SetPerRowLayout(4);
 			{
 				if (NeoUI::Button(NeoUI::HintAlt(L"Back (ESC)", L"Back (B)")).bPressed || NeoUI::BindKeyBack())
 				{
@@ -2854,6 +2864,11 @@ void CNeoRoot::MainLoopServerDetails(const MainLoopParam param)
 							m_bAutoRefreshFav = true;
 						}
 					}
+				}
+				if (NeoUI::Button(L"Copy address").bPressed)
+				{
+					const char *szAddress = gameServer->m_NetAdr.GetConnectionAddressString();
+					system()->SetClipboardText(szAddress, V_strlen(szAddress));
 				}
 			}
 			NeoUI::SwapFont(NeoUI::FONT_NTNORMAL);
