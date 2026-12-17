@@ -2,7 +2,6 @@
 
 #include <vgui_controls/EditablePanel.h>
 #include "GameUI/IGameUI.h"
-#include <steam/isteamhttp.h>
 
 // GCC shipped on SteamRT3 giving false positive
 #ifdef ACTUALLY_COMPILER_GCC
@@ -22,8 +21,6 @@
 #include "neo_ui.h"
 #include "neo_root_serverbrowser.h"
 #include "neo_root_settings.h"
-
-class CAvatarImage;
 
 struct NeoNewGame
 {
@@ -119,7 +116,7 @@ struct SprayInfo
 #define NEO_MENU_SECONDS_TILL_FULLY_OPAQUE 0.75f
 
 // This class is what is actually used instead of the main menu.
-class CNeoRoot : public vgui::EditablePanel, public CGameEventListener
+class CNeoRoot : public vgui::EditablePanel
 {
 	DECLARE_CLASS_SIMPLE(CNeoRoot, vgui::EditablePanel);
 public:
@@ -132,7 +129,6 @@ public:
 
 	IGameUI *m_gameui = nullptr;
 	RootState m_state = STATE_ROOT;
-	CAvatarImage *m_avImage = nullptr;
 
 	wchar_t m_wszCachedTexts[MMBTN__TOTAL][64] = {};
 
@@ -147,7 +143,6 @@ public:
 	void OnMouseWheeled(int delta) final;
 	void OnCursorMoved(int x, int y) final;
 	void OnTick() final;
-	void FireGameEvent(IGameEvent *event) final;
 
 	void OnEnterServer(const gameserveritem_t gameServer, const char *pszServerPassword);
 	void OnMainLoop(const NeoUI::Mode eMode);
@@ -195,27 +190,10 @@ public:
 
 	int m_iTitleWidth;
 	int m_iTitleHeight;
-	wchar_t m_wszHostname[128];
-	wchar_t m_wszMap[128];
 
 	wchar_t m_wszServerPassword[128] = {};
 	wchar_t m_wszServerNewBlacklist[128] = {};
 	int m_iServerNewBlacklistType = 0;
-
-	CCallResult<CNeoRoot, HTTPRequestCompleted_t> m_ccallbackHttp;
-	void HTTPCallbackRequest(HTTPRequestCompleted_t *request, bool bIOFailure);
-
-	// Display maximum of 5 items on home screen
-	struct NewsEntry
-	{
-		char szSitePath[64];
-		wchar_t wszTitle[256];
-	};
-	static constexpr int MAX_NEWS = 5;
-	NewsEntry m_news[MAX_NEWS] = {};
-	int m_iNewsSize = 0;
-	void ReadNewsFile(CUtlBuffer &buf);
-	bool m_bShowBrowserLabel = false;
 
 	enum FileIODialogMode
 	{
@@ -260,7 +238,6 @@ public:
 	NeoUI::TabsState m_tabsStateServerBrowser = {};
 	NeoUI::TabsState m_tabsStateIFF = {};
 
-	bool m_bMP3Popup = false;
 	ConVarRef cvr_cl_neo_radio_shuffle{"cl_neo_radio_shuffle"};
 
 	float m_flAutoJoinLastAttempt = 0.0f;
