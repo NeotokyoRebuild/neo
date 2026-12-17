@@ -37,6 +37,15 @@ struct NeoNewGame
 	bool bUseSteamNetworking = false;
 };
 
+enum EPlayerCountMode
+{
+	PLAYERCOUNT_ONLYPLAYER = 0,
+	PLAYERCOUNT_INCLUDEBOTS,
+};
+
+// SDR servers doesn't actually includes bots in their players count
+int PlayersCount(const gameserveritem_t *pServer, const EPlayerCountMode eCountMode);
+
 class CNeoRoot;
 // NEO JANK (nullsystem): This is really more of a workaround that
 // keyboard inputs are not sent to panels (even if they're marked

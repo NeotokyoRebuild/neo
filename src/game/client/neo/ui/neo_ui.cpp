@@ -3274,7 +3274,7 @@ TableHeaderModFlags TableHeader(const wchar_t **wszColNamesList, const int iCols
 						const int iSortIndY = pFontI->iStartBtnYPos;
 						vgui::surface()->DrawSetTextPos(iSortIndX, iSortIndY);
 
-						vgui::surface()->DrawPrintText((*pbSortDescending) ? WSZ_ARROW_UP : WSZ_ARROW_DOWN, 1);
+						vgui::surface()->DrawPrintText((*pbSortDescending) ? WSZ_ARROW_DOWN : WSZ_ARROW_UP, 1);
 					}
 					if (bHotCell)
 					{
