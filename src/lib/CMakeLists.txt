@@ -1,7 +1,9 @@
-find_package(Appframework)
+find_package(AppFramework)
 find_package(Bitmap)
 find_package(ChoreoObjects)
+#find_package(DataModel)
 find_package(DMXLoader)
+#find_package(GCSDK)
 
 if(NEO_BUILD_MATHLIB)
     add_subdirectory(../mathlib ${CMAKE_BINARY_DIR}/mathlib)
@@ -10,6 +12,7 @@ else()
 endif()
 
 find_package(Particles)
+#find_package(ShaderLib)
 find_package(SteamAPI)
 find_package(Tier0)
 

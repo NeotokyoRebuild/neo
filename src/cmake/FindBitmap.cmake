@@ -1,3 +1,8 @@
+if(TARGET bitmap_bitmap)
+    set(Bitmap_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(BITMAP_LIBRARY_NAME bitmap.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -21,3 +26,5 @@ set_target_properties(bitmap_bitmap PROPERTIES
     IMPORTED_LOCATION "${BITMAP_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/bitmap"
 )
+
+set(Bitmap_FOUND TRUE)

@@ -1,3 +1,8 @@
+if(TARGET appframework_appframework)
+    set(AppFramework_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(APPFRAMEWORK_LIBRARY_NAME appframework.lib)
 elseif(OS_LINUX)
@@ -21,3 +26,5 @@ set_target_properties(appframework_appframework PROPERTIES
     IMPORTED_LOCATION "${APPFRAMEWORK_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/appframework"
 )
+
+set(AppFramework_FOUND TRUE)
