@@ -1,3 +1,8 @@
+if(TARGET mathlib_mathlib)
+    set(Mathlib_FOUND TRUE)
+    return()
+endif()
+
 find_library(MATHLIB_LIBRARY
     NAMES mathlib.a
     PATHS "${LIBPUBLIC}"
@@ -15,3 +20,5 @@ set_target_properties(mathlib_mathlib PROPERTIES
     IMPORTED_LOCATION "${MATHLIB_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/mathlib"
 )
+
+set(Mathlib_FOUND TRUE)

@@ -1,3 +1,8 @@
+if(TARGET vstdlib_vstdlib)
+    set(VSTDLib_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(VSTDLIB_LIBRARY_FIND_PATH "${LIBPUBLIC}")
     set(VSTDLIB_LIBRARY_NAME vstdlib.lib)
@@ -38,4 +43,9 @@ elseif(OS_LINUX OR OS_MACOS)
     )
 endif()
 
-set_target_properties(vstdlib_vstdlib PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/vstdlib")
+target_include_directories(vstdlib_vstdlib
+    INTERFACE
+    "${CMAKE_SOURCE_DIR}/public/vstdlib"
+)
+
+set(VSTDLib_FOUND TRUE)

@@ -1,3 +1,8 @@
+if(TARGET vgui_controls_vgui_controls)
+    set(VGUIControls_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(VGUI_CONTROLS_LIBRARY_NAME vgui_controls.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -33,4 +38,4 @@ if (OS_LINUX)
     )
 endif ()
 
-
+set(VGUIControls_FOUND TRUE)

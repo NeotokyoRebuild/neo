@@ -1,3 +1,8 @@
+if(TARGET tier1_tier1)
+    set(Tier1_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(TIER1_LIBRARY_NAME tier1.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -28,3 +33,9 @@ if (OS_LINUX)
     )
 endif ()
 
+target_link_libraries(tier1_tier1
+    INTERFACE
+    tier0::tier0
+)
+
+set(Tier1_FOUND TRUE)

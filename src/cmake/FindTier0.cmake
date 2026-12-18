@@ -1,3 +1,8 @@
+if(TARGET tier0_tier0)
+    set(Tier0_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(TIER0_LIBRARY_FIND_PATH "${LIBPUBLIC}")
     set(TIER0_LIBRARY_NAME tier0.lib)
@@ -38,4 +43,11 @@ elseif(OS_LINUX OR OS_MACOS)
     )
 endif()
 
-set_target_properties(tier0_tier0 PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/tier0")
+target_include_directories(tier0_tier0
+    INTERFACE
+    "${CMAKE_SOURCE_DIR}/common"
+    "${CMAKE_SOURCE_DIR}/public"
+    "${CMAKE_SOURCE_DIR}/public/tier0"
+)
+
+set(Tier0_FOUND TRUE)
