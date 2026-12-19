@@ -24,11 +24,14 @@
 #include "vphysics_interface.h"
 #include "c_neo_player.h"
 #include "ienginevgui.h"
+#include "materialsystem/imaterial.h"
+#include "materialsystem/imesh.h"
 #endif
 
 #ifdef CLIENT_DLL
 #define CNEOGhostCapturePoint C_NEOGhostCapturePoint
 class CNEOHud_GhostCapPoint;
+struct NeoCapSmokeOccluder_t;
 #endif
 
 class CNEOGhostCapturePoint : public CBaseEntity
@@ -94,6 +97,35 @@ private:
 	bool m_bIsActive;
 
 	CNEOHud_GhostCapPoint *m_pHUDCapPoint = nullptr;
+	IMaterial *m_pRingMaterial = nullptr;
+	IMaterial* m_pRingNsfMaterial = nullptr;
+	IMaterial* m_pRingJinraiMaterial = nullptr;
+
+	// A smoke grenade overlapping the zone; layers of one grenade are merged.
+	struct SteerSmoke_t
+	{
+		EHANDLE hSmoke;
+		Vector center;
+	};
+	// Overlapping smokes and the union of their render boxes, updated every
+	// frame by UpdateSmokeSteering().
+	CUtlVector<SteerSmoke_t> m_SteerSmokes;
+	Vector m_vecSteerMins = vec3_origin;
+	Vector m_vecSteerMaxs = vec3_origin;
+	float m_flNextHudUpdateTime = 0.0f;
+
+public:
+	virtual bool ShouldDraw() override;
+	virtual RenderGroup_t GetRenderGroup() override;
+	virtual void GetRenderBounds(Vector& mins, Vector& maxs) override;
+	virtual void GetRenderBoundsWorldspace(Vector& mins, Vector& maxs) override;
+	virtual int DrawModel(int flags) override;
+
+private:
+	void UpdateSmokeSteering();
+	void DrawBarRing(CMeshBuilder& builder, int segments, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders);
+	void DrawLogoRing(CMeshBuilder& builder, int segments, float zBottom, float segmentSize, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders);
+	void DrawSegment(CMeshBuilder& builder, float angle0, float angle1, float zBottom, float zTop, float radius, const Vector& capOrigin, Color ringColor, const CUtlVector<NeoCapSmokeOccluder_t>& occluders);
 #endif
 };
 
