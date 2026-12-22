@@ -641,6 +641,9 @@ public:
 private:
 	CFloatInput	m_flMinVal;
 	CFloatInput	m_flMaxVal;
+#ifdef NEO
+	CFloatInput	m_flSeed;
+#endif // NEO
 };
 
 
@@ -651,16 +654,37 @@ bool CUniformNoiseProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 
 	if (!m_flMinVal.Init( pMaterial, pKeyValues, "minVal", 0 ))
 		return false;
-
+	
 	if (!m_flMaxVal.Init( pMaterial, pKeyValues, "maxVal", 1 ))
 		return false;
+
+#ifdef NEO
+	if (!m_flSeed.Init( pMaterial, pKeyValues, "seed", 0 ))
+		return false;
+#endif // NEO
 
 	return true;
 }
 
+#ifdef NEO
+static CUniformRandomStream UniformNoiseProxyRandomStream;
+#endif // NEO
 void CUniformNoiseProxy::OnBind( void *pC_BaseEntity )
 {
+#ifdef NEO
+	if (const int seed = (int)m_flSeed.GetFloat();
+		seed != 0)
+	{
+		UniformNoiseProxyRandomStream.SetSeed(seed);
+		SetFloatResult( UniformNoiseProxyRandomStream.RandomFloat(m_flMinVal.GetFloat(), m_flMaxVal.GetFloat()) );
+	}
+	else
+	{
+		SetFloatResult( random->RandomFloat( m_flMinVal.GetFloat(), m_flMaxVal.GetFloat() ) );
+	}
+#else
 	SetFloatResult( random->RandomFloat( m_flMinVal.GetFloat(), m_flMaxVal.GetFloat() ) );
+#endif // NEO
 
 	if ( ToolsEnabled() )
 	{

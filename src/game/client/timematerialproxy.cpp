@@ -22,3 +22,19 @@ void CTimeMaterialProxy::OnBind( void *pC_BaseEntity )
 }
 
 EXPOSE_INTERFACE( CTimeMaterialProxy, IMaterialProxy, "CurrentTime" IMATERIAL_PROXY_INTERFACE_VERSION );
+
+#ifdef NEO
+class CRealTimeMaterialProxy : public CResultProxy
+{
+public:
+	virtual void OnBind( void *pC_BaseEntity );
+};					    
+
+void CRealTimeMaterialProxy::OnBind( void *pC_BaseEntity )
+{
+	SetFloatResult( gpGlobals->realtime );
+}
+
+EXPOSE_INTERFACE( CRealTimeMaterialProxy, IMaterialProxy, "RealTime" IMATERIAL_PROXY_INTERFACE_VERSION );
+
+#endif // NEO
