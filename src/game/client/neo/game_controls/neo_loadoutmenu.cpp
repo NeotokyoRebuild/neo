@@ -21,6 +21,7 @@
 #include "IGameUIFuncs.h" // for key bindings
 #include "weapon_parse.h"
 #include "neo_weapon_parse.h"
+#include <vgui_controls/TextImage.h>
 #include <vgui_controls/Tooltip.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -179,7 +180,7 @@ static const CNEOWeaponInfo *HeldPrimaryScript(C_NEO_Player *pPlayer)
 
 	for (int i = 0; i < pPlayer->WeaponCount(); ++i)
 	{
-		auto *pWeapon = dynamic_cast<CNEOBaseCombatWeapon *>(pPlayer->GetWeapon(i));
+		auto *pWeapon = assert_cast<CNEOBaseCombatWeapon *>(pPlayer->GetWeapon(i));
 		if (pWeapon && pWeapon->GetSlot() == PRIMARY_WEAPON_SLOT && !pWeapon->IsGhost())
 		{
 			return LoadoutWeaponScript(pWeapon->GetClassname());
@@ -206,7 +207,7 @@ static CTooltipStats TooltipStats(const CNEOWeaponInfo *pScript)
 		return {};
 	}
 
-	const int iBullets = max(pScript->m_iBullets, DAMAGE_MIN_BULLETS);
+	const int iBullets = Max(pScript->m_iBullets, DAMAGE_MIN_BULLETS);
 	return {
 		pScript->iMaxClip1 > 0 ? pScript->iMaxClip1 : TOOLTIP_STAT_MISSING,
 		pScript->iDefaultClip1,
@@ -338,7 +339,7 @@ public:
 			return 0;
 		}
 
-		return TOOLTIP_ARROW_GAP + max(surface()->GetCharacterWidth(m_hArrowFont, TOOLTIP_ARROW_UP),
+		return TOOLTIP_ARROW_GAP + Max(surface()->GetCharacterWidth(m_hArrowFont, TOOLTIP_ARROW_UP),
 			surface()->GetCharacterWidth(m_hArrowFont, TOOLTIP_ARROW_DOWN));
 	}
 
@@ -742,20 +743,22 @@ void CNeoLoadoutMenu::ApplySchemeSettings(vgui::IScheme *pScheme)
 		{
 			// Available weapons
 			button->SetButtonTexture(loadout[i].info.m_szVguiImage);
+			button->SetEnabled(true);
 			button->SetMouseInputEnabled(true);
 			continue;
 		}
 
-		button->SetEnabled(false);
 		if (iWepPrice < XP_EMPTY)
 		{
 			// Hoverable so locked weapons still show their tooltip
+			button->SetEnabled(true);
 			button->SetButtonTexture(loadout[i].info.m_szVguiImageNo);
 			button->SetMouseInputEnabled(true);
 		}
 		else
 		{
 			// Dummy locked weapon slots
+			button->SetEnabled(false);
 			button->SetButtonTextureID(m_iLoadoutNone);
 		}
 	}
