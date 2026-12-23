@@ -1,3 +1,8 @@
+if(TARGET dmx_loader_dmx_loader)
+    set(DMXLoader_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(DMX_LOADER_LIBRARY_NAME dmxloader.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -21,3 +26,5 @@ set_target_properties(dmx_loader_dmx_loader PROPERTIES
     IMPORTED_LOCATION "${DMX_LOADER_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/dmxloader"
 )
+
+set(DMXLoader_FOUND TRUE)

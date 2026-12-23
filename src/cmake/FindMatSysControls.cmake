@@ -1,3 +1,8 @@
+if(TARGET matsys_controls_matsys_controls)
+    set(MatSysControls_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(MATSYS_CONTROLS_LIBRARY_NAME matsys_controls.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -21,3 +26,5 @@ set_target_properties(matsys_controls_matsys_controls PROPERTIES
     IMPORTED_LOCATION "${MATSYS_CONTROLS_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/matsys_controls"
 )
+
+set(MatSysControls_FOUND TRUE)

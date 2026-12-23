@@ -1,3 +1,8 @@
+if(TARGET steam_api_steam_api)
+    set(SteamAPI_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(STEAM_API_LIBRARY_NAME steam_api64.lib)
 elseif(OS_LINUX)
@@ -29,3 +34,5 @@ elseif(OS_LINUX OR OS_MACOS)
 endif()
 
 set_target_properties(steam_api_steam_api PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/steam")
+
+set(SteamAPI_FOUND TRUE)

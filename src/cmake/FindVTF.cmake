@@ -1,3 +1,8 @@
+if(TARGET vtf_vtf)
+    set(VTF_FOUND TRUE)
+    return()
+endif()
+
 if(OS_WINDOWS)
     set(VTF_LIBRARY_NAME vtf.lib)
 elseif(OS_LINUX OR OS_MACOS)
@@ -21,3 +26,5 @@ set_target_properties(vtf_vtf PROPERTIES
     IMPORTED_LOCATION "${VTF_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/public/vtf"
 )
+
+set(VTF_FOUND TRUE)

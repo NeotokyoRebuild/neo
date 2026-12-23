@@ -96,6 +96,10 @@ function(split_debug_information)
         ${ARGN}
     )
 
+    if(NOT PARSED_ARGS_TARGET)
+        message(FATAL_ERROR "You must provide a target name")
+    endif()
+
     if(COMPILER_MSVC)
         # MSVC splits debug information by itself
         return()
@@ -129,7 +133,6 @@ function(split_debug_information)
     endif()
 
     get_target_property(TARGET_OUTPUT_NAME ${PARSED_ARGS_TARGET} OUTPUT_NAME)
-
     if(NOT TARGET_OUTPUT_NAME)
         set(TARGET_OUTPUT_NAME "${PARSED_ARGS_TARGET}")
     endif()
@@ -157,7 +160,7 @@ function(split_debug_information)
             message(WARNING "Unknown TARGET_TYPE value")
         endif()
     endif()
-
+    
     set(SPLITDEBUG_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_PREFIX}${TARGET_OUTPUT_NAME}${TARGET_SUFFIX}")
     set(SPLITDEBUG_TARGET "${CMAKE_CURRENT_BINARY_DIR}/${OUTPUT_SUBDIRECTORY}/${TARGET_PREFIX}${TARGET_OUTPUT_NAME}${TARGET_SUFFIX}")
     set(SPLITDEBUG_TARGET_DEBUG "${CMAKE_CURRENT_BINARY_DIR}/${OUTPUT_SUBDIRECTORY}/${TARGET_PREFIX}${TARGET_OUTPUT_NAME}${TARGET_SUFFIX}.debug")
@@ -173,7 +176,8 @@ function(split_debug_information)
     # - .strtab: String table.
     # These sections are split into the .debug file, so there's no reason to keep them in the executable
     add_custom_command(
-        OUTPUT ${SPLITDEBUG_TARGET}
+        OUTPUT ${SPLITDEBUG_TARGET} ${SPLITDEBUG_TARGET_DEBUG}
+        DEPENDS ${PARSED_ARGS_TARGET} ${SPLITDEBUG_SOURCE}
         COMMAND ${CMAKE_OBJCOPY} --only-keep-debug ${OBJCOPY_COMPRESS_DEBUG_SECTIONS_PARAM} ${SPLITDEBUG_SOURCE} ${SPLITDEBUG_TARGET_DEBUG}
         COMMAND ${CMAKE_STRIP} --strip-debug ${SPLITDEBUG_SOURCE} -o ${SPLITDEBUG_TARGET}
         COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink="${SPLITDEBUG_TARGET_DEBUG}" ${SPLITDEBUG_TARGET}
