@@ -4,12 +4,14 @@
 #include "bot/neo_bot.h"
 #include "bot/neo_bot_contextual_query_interface.h"
 
+class CNEO_InfoKOTHZone;
+
 class CNEOBotRetreatFromGrenade : public Action< CNEOBot >, public CNEOBotContextualQueryInterface
 {
 public:
-	CNEOBotRetreatFromGrenade( CBaseEntity *grenade = nullptr );
+	CNEOBotRetreatFromGrenade( CBaseEntity *grenade = nullptr, CNEO_InfoKOTHZone *zone = nullptr );
 
-	static CBaseEntity *FindDangerousGrenade( CNEOBot *me );
+	static CBaseEntity *FindDangerousGrenade( CNEOBot *me, bool includeSmoke = true );
 	static Vector PredictGrenadeRest( CBaseEntity *grenade );
 	static float GetGrenadeCoverDistance();
 
@@ -39,4 +41,7 @@ private:
 
 	CNavArea *FindCoverArea( CNEOBot *me );
 	bool IsTradingFire( const CNEOBot *me ) const;
+	ActionResult<CNEOBot> UpdateKothEscape(CNEOBot *me);
+	CHandle<CNEO_InfoKOTHZone> m_kothZone;
+	bool m_kothEscape;
 };

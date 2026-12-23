@@ -2,6 +2,7 @@
 #include "fmtstr.h"
 
 #include "neo_gamerules.h"
+#include "neo_koth_nav.h"
 #include "nav_ladder.h"
 #include "NextBot/NavMeshEntities/func_nav_prerequisite.h"
 
@@ -460,10 +461,12 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		}
 	}
 
-	CBaseEntity *dangerousGrenade = CNEOBotRetreatFromGrenade::FindDangerousGrenade( me );
+	CNEO_InfoKOTHZone *zone = NEOKothFindActiveZone();
+	const bool holdingZone = NEOKothIsCapturing(me, zone);
+	CBaseEntity *dangerousGrenade = CNEOBotRetreatFromGrenade::FindDangerousGrenade( me, !holdingZone );
 	if ( dangerousGrenade )
 	{
-		return SuspendFor( new CNEOBotRetreatFromGrenade( dangerousGrenade ), "Fleeing from grenade!" );
+		return SuspendFor( new CNEOBotRetreatFromGrenade( dangerousGrenade, holdingZone ? zone : nullptr ), "Fleeing from grenade!" );
 	}
 
 	ActionResult< CNEOBot > result = WatchForLadders( me );
@@ -487,7 +490,7 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		// check if we need to get to cover,
 		// but not from the ghost carrier, since RetreatToCover would end at once and the next check would start it again
 		const CKnownEntity *threat = me->GetVisionInterface()->GetPrimaryKnownThreat( true );
-		QueryResultType shouldRetreat = IsThreatGhostCarrier( threat ) ? ANSWER_NO : me->GetIntentionInterface()->ShouldRetreat( me );
+		QueryResultType shouldRetreat = (holdingZone || IsThreatGhostCarrier( threat )) ? ANSWER_NO : me->GetIntentionInterface()->ShouldRetreat( me );
 
 		if ( shouldRetreat == ANSWER_YES )
 		{
@@ -511,7 +514,7 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 
 		// Don't want to interfere with human squad leader's control just to ignore hazards
 		// Might be annoying if bots ignored following or waypoints (e.g. smoke sightlines avoidance)
-		if ( !me->m_hCommandingPlayer.Get() && m_hazardCheckTimer.IsElapsed() )
+		if ( !holdingZone && !me->m_hCommandingPlayer.Get() && m_hazardCheckTimer.IsElapsed() )
 		{
 			m_hazardCheckTimer.Start( 0.5f );
 			CNavArea *myArea = me->GetLastKnownArea();
@@ -524,10 +527,13 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 			}
 		}
 
-		ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
-		if ( scavengeResult.IsRequestingChange() )
+		if ( !holdingZone )
 		{
-			return scavengeResult;
+			ActionResult< CNEOBot > scavengeResult = ScavengeForPrimaryWeapon( me );
+			if ( scavengeResult.IsRequestingChange() )
+			{
+				return scavengeResult;
+			}
 		}
 	}
 	else
@@ -559,7 +565,7 @@ ActionResult< CNEOBot >	CNEOBotTacticalMonitor::Update( CNEOBot *me, float inter
 		return detpackResult;
 	}
 
-	if ( !(me->m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_USE)) )
+	if ( !holdingZone && !(me->m_nButtons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_USE)) )
 	{
 		AvoidBumpingFriends( me );
 	}
