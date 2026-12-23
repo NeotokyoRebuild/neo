@@ -12,6 +12,7 @@
 #include "neo_misc.h"
 
 #include <algorithm>
+#include <cwctype>
 
 extern NeoUI::Context g_uiCtx;
 extern IFileSystem *g_pFullFileSystem;
@@ -134,6 +135,25 @@ bool ServerBlacklisted(const gameserveritem_t &server)
 	return false;
 }
 
+// NEO NOTE (nullsystem): tier0 maps wcsicmp and _wcsicmp to plain wcscmp on
+// Linux, so wide case-insensitive compare needs its own helper
+static int WcsCmpNoCase(const wchar_t *wszLeft, const wchar_t *wszRight)
+{
+	const wchar_t *wszL = wszLeft;
+	const wchar_t *wszR = wszRight;
+	while (*wszL && *wszR)
+	{
+		const int iDiff = towlower(*wszL) - towlower(*wszR);
+		if (iDiff != 0)
+		{
+			return iDiff;
+		}
+		++wszL;
+		++wszR;
+	}
+	return static_cast<int>(*wszL) - static_cast<int>(*wszR);
+}
+
 void ServerBlacklistUpdateSortedList(const GameServerSortContext &sortCtx)
 {
 	if (g_blacklistedServers.IsEmpty())
@@ -172,13 +192,13 @@ void ServerBlacklistUpdateSortedList(const GameServerSortContext &sortCtx)
 		{
 		case SBLIST_COL_TYPE:
 		case SBLIST_COL_DATETIME:
-			if (iLeft != iRight) return (sortCtx.bDescending) ? iLeft < iRight : iLeft > iRight;
+			if (iLeft != iRight) return (sortCtx.bDescending) ? iLeft > iRight : iLeft < iRight;
 			break;
 		default:
 			break;
 		}
 
-		return (sortCtx.bDescending) ? (V_wcscmp(wszRight, wszLeft) > 0) : (V_wcscmp(wszLeft, wszRight) > 0);
+		return (sortCtx.bDescending) ? (WcsCmpNoCase(wszLeft, wszRight) > 0) : (WcsCmpNoCase(wszRight, wszLeft) > 0);
 	});
 
 	if (IN_BETWEEN_AR(0, g_pNeoRoot->m_iSelectedServer, g_blacklistedServers.Count()))
@@ -247,8 +267,8 @@ void CNeoServerList::UpdateFilteredList()
 			break;
 		}
 		case GSIW_PLAYERS:
-			iLeft = gsiLeft.m_nPlayers - gsiLeft.m_nBotPlayers;
-			iRight = gsiRight.m_nPlayers - gsiRight.m_nBotPlayers;
+			iLeft = PlayersCount(&gsiLeft, PLAYERCOUNT_ONLYPLAYER);
+			iRight = PlayersCount(&gsiRight, PLAYERCOUNT_ONLYPLAYER);
 			if (iLeft == iRight)
 			{
 				iLeft = gsiLeft.m_nMaxPlayers;
@@ -273,17 +293,17 @@ void CNeoServerList::UpdateFilteredList()
 		{
 		case GSIW_LOCKED:
 		case GSIW_VAC:
-			if (bLeft != bRight) return (m_pSortCtx->bDescending) ? bLeft < bRight : bLeft > bRight;
+			if (bLeft != bRight) return (m_pSortCtx->bDescending) ? bLeft > bRight : bLeft < bRight;
 			break;
 		case GSIW_PLAYERS:
 		case GSIW_PING:
 		case GSIW_IP_ADDRESS:
-			if (iLeft != iRight) return (m_pSortCtx->bDescending) ? iLeft < iRight : iLeft > iRight;
+			if (iLeft != iRight) return (m_pSortCtx->bDescending) ? iLeft > iRight : iLeft < iRight;
 			break;
 		default:
 			break;
 		}
-		return (m_pSortCtx->bDescending) ? (V_strcmp(szRight, szLeft) > 0) : (V_strcmp(szLeft, szRight) > 0);
+		return (m_pSortCtx->bDescending) ? (V_stricmp(szLeft, szRight) > 0) : (V_stricmp(szRight, szLeft) > 0);
 	});
 
 	if (IN_BETWEEN_AR(0, g_pNeoRoot->m_iSelectedServer, m_filteredServers.size()))
@@ -405,13 +425,13 @@ void CNeoServerPlayers::UpdateSortedList()
 		{
 			const int iLeft = gspsLeft.iScore;
 			const int iRight = gspsRight.iScore;
-			if (iLeft != iRight) return (m_sortCtx.bDescending) ? iLeft < iRight : iLeft > iRight;
+			if (iLeft != iRight) return (m_sortCtx.bDescending) ? iLeft > iRight : iLeft < iRight;
 		} break;
 		case GSPS_TIME:
 		{
 			const float flLeft = gspsLeft.flTimePlayed;
 			const float flRight = gspsRight.flTimePlayed;
-			if (flLeft != flRight) return (m_sortCtx.bDescending) ? flLeft < flRight : flLeft > flRight;
+			if (flLeft != flRight) return (m_sortCtx.bDescending) ? flLeft > flRight : flLeft < flRight;
 		} break;
 		default:
 			// no-op, already assigned (default)
@@ -421,7 +441,7 @@ void CNeoServerPlayers::UpdateSortedList()
 		// Always set wszLeft/wszRight to name as fallback
 		const wchar_t *wszLeft = gspsLeft.wszName;
 		const wchar_t *wszRight = gspsRight.wszName;
-		return (m_sortCtx.bDescending) ? (V_wcscmp(wszRight, wszLeft) > 0) : (V_wcscmp(wszLeft, wszRight) > 0);
+		return (m_sortCtx.bDescending) ? (WcsCmpNoCase(wszLeft, wszRight) > 0) : (WcsCmpNoCase(wszRight, wszLeft) > 0);
 	});
 }
 

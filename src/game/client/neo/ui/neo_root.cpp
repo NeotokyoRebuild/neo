@@ -156,14 +156,7 @@ static bool NetAdrIsSDR(const servernetadr_t &netAdr)
 #endif
 }
 
-enum EPlayerCountMode
-{
-	PLAYERCOUNT_ONLYPLAYER = 0,
-	PLAYERCOUNT_INCLUDEBOTS,
-};
-
-// SDR servers doesn't actually includes bots in their players count
-static int PlayersCount(const gameserveritem_t *pServer, const EPlayerCountMode eCountMode)
+int PlayersCount(const gameserveritem_t *pServer, const EPlayerCountMode eCountMode)
 {
 	const int iPlayersCount = pServer->m_nPlayers - (NetAdrIsSDR(pServer->m_NetAdr) ? 0 : pServer->m_nBotPlayers);
 	return (eCountMode == PLAYERCOUNT_INCLUDEBOTS)
