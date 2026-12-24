@@ -498,7 +498,7 @@ void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 {
 #ifdef NEO
 	// Until upstream adds a studio render flag that disables drawing of decals like in gmod and alien swarm, we have to do this
-	// NEO TODO (Adam) remove this modelinstance business and use the flag when/if its added
+	// NEO TODO (Adam) remove this modelinstance business and use STUDIO_SKIP_DECALS when/if its added
 	ModelInstanceHandle_t oldHandle;
 #endif // NEO
 	if ( m_hEntity.Get() )

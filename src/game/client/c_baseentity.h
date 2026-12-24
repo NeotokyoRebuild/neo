@@ -1208,9 +1208,13 @@ protected:
 	IHasAttributes *m_pAttributes;
 
 	// Only meant to be called from subclasses
+#ifdef NEO
 public:
 	void DestroyModelInstance();
 protected:
+#else
+	void DestroyModelInstance();
+#endif // NEO
 
 	// Interpolate entity
 	static void ProcessTeleportList();
