@@ -496,10 +496,19 @@ void CGlowObjectManager::ApplyEntityGlowEffects( const CViewSetup *pSetup, int n
 
 void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 {
+#ifdef NEO
+	// Until upstream adds a studio render flag that disables drawing of decals like in gmod and alien swarm, we have to do this
+	// NEO TODO (Adam) remove this modelinstance business and use the flag when/if its added
+	ModelInstanceHandle_t oldHandle;
+#endif // NEO
 	if ( m_hEntity.Get() )
 	{
 #ifdef NEO
-		m_hEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
+		oldHandle = m_hEntity->GetModelInstance();
+		m_hEntity->SetModelInstance(MODEL_INSTANCE_INVALID);
+		m_hEntity->DrawModel( STUDIO_RENDER | STUDIO_NOSHADOWS | STUDIO_IGNORE_NEO_EFFECTS );
+		m_hEntity->DestroyModelInstance();
+		m_hEntity->SetModelInstance(oldHandle);
 #else
 		m_hEntity->DrawModel( STUDIO_RENDER );
 #endif // NEO
@@ -510,7 +519,11 @@ void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 			if ( !g_GlowObjectManager.HasGlowEffect( pAttachment ) && pAttachment->ShouldDraw() )
 			{
 #ifdef NEO
-				pAttachment->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
+				oldHandle = pAttachment->GetModelInstance();
+				pAttachment->SetModelInstance(MODEL_INSTANCE_INVALID);
+				pAttachment->DrawModel( STUDIO_RENDER | STUDIO_NOSHADOWS | STUDIO_IGNORE_NEO_EFFECTS );
+				pAttachment->DestroyModelInstance();
+				pAttachment->SetModelInstance(oldHandle);
 #else
 				pAttachment->DrawModel( STUDIO_RENDER );
 #endif // NEO

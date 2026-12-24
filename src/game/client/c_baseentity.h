@@ -1208,7 +1208,9 @@ protected:
 	IHasAttributes *m_pAttributes;
 
 	// Only meant to be called from subclasses
+public:
 	void DestroyModelInstance();
+protected:
 
 	// Interpolate entity
 	static void ProcessTeleportList();
