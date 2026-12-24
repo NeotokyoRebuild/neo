@@ -1,8 +1,4 @@
-#ifndef NEO_CLASS_MENU_H
-#define NEO_CLASS_MENU_H
-#ifdef _WIN32
 #pragma once
-#endif
 
 #include <vgui/IScheme.h>
 #include <vgui/KeyCode.h>
@@ -12,6 +8,7 @@
 #include <vgui_controls/Label.h>
 #include "neo/game_controls/neo_button.h"
 #include "neo/game_controls/neo_image_button.h"
+#include "neo/game_controls/neo_menu_nav.h"
 #include <vgui_controls/ComboBox.h>
 #include <igameevents.h>
 #include "GameEventListener.h"
@@ -75,6 +72,7 @@ protected:
     void OnCommand(const char *command);
     void ChangeMenu(const char *menuName);
     void OnKeyCodeReleased(vgui::KeyCode code);
+    void OnKeyCodePressed(vgui::KeyCode code);
 
     void SetLabelText(const char *textEntryName, const char *text);
 	void SetLabelText(const char *textEntryName, wchar_t *text);
@@ -101,6 +99,8 @@ protected:
 	vgui::CNeoImageButton *m_pSkin3_Button;
     vgui::CNeoButton *m_pBack_Button;
 
+    NeoMenuNav::State m_menuNav;
+
     // Labels
     vgui::Label *m_pRecon_Label = nullptr;
     vgui::Label *m_pAssault_Label = nullptr;
@@ -114,4 +114,3 @@ protected:
 
 extern CNeoClassMenu *g_pNeoClassMenu;
 
-#endif // NEO_CLASS_MENU_H

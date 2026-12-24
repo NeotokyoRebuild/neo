@@ -154,6 +154,7 @@ void CNeoLoadoutMenu::CommandCompletion()
 	SetEnabled(false);
 
 	SetMouseInputEnabled(false);
+	SetKeyBoardInputEnabled(false);
 }
 
 void CNeoLoadoutMenu::ShowPanel(bool bShow)
@@ -181,6 +182,12 @@ void CNeoLoadoutMenu::OnMessage(const KeyValues* params, vgui::VPANEL fromPanel)
 void CNeoLoadoutMenu::OnThink()
 {
 	BaseClass::OnThink();
+
+	// Keep gamepad focus in sync
+	if (IsVisible())
+	{
+		m_menuNav.Tick(this);
+	}
 }
 
 void CNeoLoadoutMenu::OnMousePressed(vgui::MouseCode code)
@@ -280,6 +287,16 @@ void CNeoLoadoutMenu::OnKeyCodeReleased(vgui::KeyCode code)
 	}
 }
 
+void CNeoLoadoutMenu::OnKeyCodePressed(vgui::KeyCode code)
+{
+	if (IsVisible() && m_menuNav.HandleKey(returnButton, code))
+	{
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed(code);
+}
+
 void CNeoLoadoutMenu::OnButtonPressed(KeyValues *data)
 {
 }
@@ -332,5 +349,15 @@ void CNeoLoadoutMenu::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 	returnButton = FindControl<CNeoButton>("ReturnButton");
 	returnButton->SetMouseInputEnabled(true);
+
+	// Gamepad nav focus init
+	m_menuNav.m_iCount = 0;
+	for (int i = 0; i < MAX_WEAPON_LOADOUTS && m_menuNav.m_iCount < NeoMenuNav::MAX_BUTTONS; ++i)
+	{
+		m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = FindControl<CNeoImageButton>(szButtons[i]);
+	}
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = returnButton;
+	m_menuNav.Reset();
+
 	InvalidateLayout();
 }

@@ -1,14 +1,11 @@
-#ifndef NEO_TEAM_MENU_H
-#define NEO_TEAM_MENU_H
-#ifdef _WIN32
 #pragma once
-#endif
 
 #include <vgui/IScheme.h>
 #include <vgui/KeyCode.h>
 #include <vgui_controls/Frame.h>
 #include <vgui_controls/EditablePanel.h>
 #include "neo/game_controls/neo_button.h"
+#include "neo/game_controls/neo_menu_nav.h"
 #include <vgui_controls/ComboBox.h>
 #include <vgui_controls/ImagePanel.h>
 #include <igameevents.h>
@@ -69,6 +66,7 @@ protected:
     void OnCommand(const char *command);
     void CloseMenu();
     void OnKeyCodeReleased(vgui::KeyCode code);
+    void OnKeyCodePressed(vgui::KeyCode code);
 
     void SetLabelText(const char *textEntryName, const char *text);
 	void SetLabelText(const char *textEntryName, wchar_t *text);
@@ -76,6 +74,7 @@ protected:
 	void UpdateTimer() { }
 
     // vgui overrides
+	virtual void OnThink();
 	virtual void PerformLayout() { }
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
 
@@ -100,6 +99,8 @@ protected:
     vgui::CNeoButton*m_pAutoAssign_Button;
     vgui::CNeoButton*m_pCancel_Button;
 
+    NeoMenuNav::State m_menuNav;
+
     // Our viewport interface accessor
     IViewPort *m_pViewPort;
 
@@ -116,4 +117,3 @@ private:
 
 extern CNeoTeamMenu *g_pNeoTeamMenu;
 
-#endif // NEO_TEAM_MENU_H

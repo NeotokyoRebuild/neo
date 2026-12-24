@@ -1,13 +1,10 @@
-#ifndef NEO_LOADOUT_MENU_H
-#define NEO_LOADOUT_MENU_H
-#ifdef _WIN32
 #pragma once
-#endif
 
 #include <vgui_controls/Frame.h>
 #include <game/client/iviewport.h>
 #include "neo/game_controls/neo_button.h"
 #include "neo/game_controls/neo_image_button.h"
+#include "neo/game_controls/neo_menu_nav.h"
 
 #define CNeoLoadoutMenu CNeoLoadoutMenu_Dev
 
@@ -53,6 +50,7 @@ protected:
 	void OnCommand(const char *command);
 	void ChangeMenu(const char* menuName);
 	void OnKeyCodeReleased(vgui::KeyCode code);
+	void OnKeyCodePressed(vgui::KeyCode code);
 
 	void SetLabelText(const char *textEntryName, const char *text);
 	void SetLabelText(const char *textEntryName, wchar_t *text);
@@ -81,6 +79,8 @@ protected:
 	vgui::CNeoImageButton *m_pButton12;
 	vgui::CNeoButton *returnButton;
 
+	NeoMenuNav::State m_menuNav;
+
 	// Our viewport interface accessor
 	IViewPort *m_pViewPort;
 
@@ -89,4 +89,3 @@ protected:
 private:
 	int m_iLoadoutNone;
 };
-#endif // NEO_LOADOUT_MENU_H

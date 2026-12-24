@@ -214,6 +214,7 @@ void CNeoTeamMenu::CommandCompletion()
 	SetEnabled(false);
 
 	SetMouseInputEnabled(false);
+	SetKeyBoardInputEnabled(false);
 }
 
 void CNeoTeamMenu::OnCommand(const char *command)
@@ -305,6 +306,27 @@ void CNeoTeamMenu::OnKeyCodeReleased(vgui::KeyCode code)
 	//BaseClass::OnKeyCodeReleased(code);
 }
 
+void CNeoTeamMenu::OnKeyCodePressed(vgui::KeyCode code)
+{
+	if (IsVisible() && m_menuNav.HandleKey(m_pCancel_Button, code))
+	{
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed(code);
+}
+
+void CNeoTeamMenu::OnThink()
+{
+	BaseClass::OnThink();
+
+	// Keep gamepad focus in sync while open
+	if (IsVisible())
+	{
+		m_menuNav.Tick(this);
+	}
+}
+
 void CNeoTeamMenu::ApplySchemeSettings(vgui::IScheme *pScheme)
 {
     BaseClass::ApplySchemeSettings(pScheme);
@@ -336,6 +358,15 @@ void CNeoTeamMenu::ApplySchemeSettings(vgui::IScheme *pScheme)
 	m_pCancel_Button		->AddActionSignalTarget(this);
 
 	m_pCancel_Button		->SetEnabled(GetLocalPlayerTeam() != TEAM_UNASSIGNED);
+
+	// Gamepad nav focus init
+	m_menuNav.m_iCount = 0;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pJinrai_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pNSF_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pAutoAssign_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pSpectator_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pCancel_Button;
+	m_menuNav.Reset();
 
 	auto pJinrai = GetGlobalTeam(TEAM_JINRAI);
 	auto pNsf = GetGlobalTeam(TEAM_NSF);
