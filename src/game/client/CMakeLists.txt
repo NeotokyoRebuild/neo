@@ -1637,6 +1637,7 @@ set(UNITY_SOURCE_NEO_GAMECONTROLS
     neo/game_controls/neo_classmenu.cpp
     neo/game_controls/neo_image_button.cpp
     neo/game_controls/neo_loadoutmenu.cpp
+    neo/game_controls/neo_menu_nav.cpp
     neo/game_controls/neo_teammenu.cpp
 )
 

@@ -232,7 +232,7 @@ public:
 		panel->ApplySchemeSettings(vgui::scheme()->GetIScheme(panel->GetScheme()));
 
 		panel->SetMouseInputEnabled(true);
-		//panel->SetKeyBoardInputEnabled(true);
+		panel->SetKeyBoardInputEnabled(true);
 
 		panel->SetControlEnabled("Button1", true);
 		panel->SetControlEnabled("Button2", true);
@@ -339,7 +339,7 @@ public:
 		panel->ApplySchemeSettings(vgui::scheme()->GetIScheme(panel->GetScheme()));
 
 		panel->SetMouseInputEnabled(true);
-		//panel->SetKeyBoardInputEnabled(true);
+		panel->SetKeyBoardInputEnabled(true);
 
 		panel->SetControlEnabled("Scout_Button", true);
 		panel->SetControlEnabled("Assault_Button", true);
@@ -411,7 +411,7 @@ public:
 		panel->ApplySchemeSettings(vgui::scheme()->GetIScheme(panel->GetScheme()));
 
 		panel->SetMouseInputEnabled(true);
-		//panel->SetKeyBoardInputEnabled(true);
+		panel->SetKeyBoardInputEnabled(true);
 
 		panel->SetControlEnabled("jinraibutton", true);
 		panel->SetControlEnabled("nsfbutton", true);

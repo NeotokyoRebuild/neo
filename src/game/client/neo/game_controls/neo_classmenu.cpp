@@ -186,7 +186,7 @@ void CNeoClassMenu::CommandCompletion()
 	SetEnabled(false);
 
 	SetMouseInputEnabled(false);
-	//SetKeyBoardInputEnabled(false);
+	SetKeyBoardInputEnabled(false);
 }
 
 void CNeoClassMenu::OnClose()
@@ -317,6 +317,16 @@ void CNeoClassMenu::OnKeyCodeReleased(vgui::KeyCode code)
 	//BaseClass::OnKeyCodeReleased(code);
 }
 
+void CNeoClassMenu::OnKeyCodePressed(vgui::KeyCode code)
+{
+	if (IsVisible() && m_menuNav.HandleKey(m_pBack_Button, code))
+	{
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed(code);
+}
+
 void CNeoClassMenu::UpdateSkinImages(int classNumber, int overrideTeamNumber)
 {
 	C_NEO_Player* player = C_NEO_Player::GetLocalNEOPlayer();
@@ -405,6 +415,18 @@ void CNeoClassMenu::ApplySchemeSettings(vgui::IScheme *pScheme)
 	m_pBack_Button->AddActionSignalTarget(this);
 
 	UpdateSkinImages();
+
+	// Gamepad nav focus init
+	m_menuNav.m_iCount = 0;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pRecon_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pAssault_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pSupport_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pSkin1_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pSkin2_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pSkin3_Button;
+	m_menuNav.m_ppButtons[m_menuNav.m_iCount++] = m_pBack_Button;
+	m_menuNav.Reset();
+
 	InvalidateLayout();
 }
 
@@ -457,10 +479,15 @@ void CNeoClassMenu::OnThink()
 {
 	BaseClass::OnThink();
 
+	// Keep gamepad focus in sync, limits disable buttons
+	if (IsVisible())
+	{
+		m_menuNav.Tick(this);
+	}
+
 	C_NEO_Player* pLocalPlayer = C_NEO_Player::GetLocalNEOPlayer();
 	if (!pLocalPlayer)
 	{
-		Assert(false);
 		return;
 	}
 
