@@ -371,7 +371,11 @@ ConVar cl_neo_lean_automatic_debug("cl_neo_lean_automatic_debug", "0", FCVAR_ARC
 float CNEOPredictedViewModel::lean(CNEO_Player *player){
 	Assert(player);
 #ifdef CLIENT_DLL
+#ifdef NEO_UNITY
+	::input->ExtraMouseSample(gpGlobals->frametime, 1);
+#else
 	input->ExtraMouseSample(gpGlobals->frametime, 1);
+#endif
 #endif
 	QAngle viewAng = player->LocalEyeAngles();
 	float leanRatio = 0;

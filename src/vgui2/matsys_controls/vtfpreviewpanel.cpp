@@ -20,6 +20,9 @@ using namespace vgui;
 #define FOV 90.0f
 #define ZNEAR 0.1f
 #define ZFAR 2000.0f
+#ifdef NEO_UNITY
+#undef ROTATION_SPEED
+#endif
 #define ROTATION_SPEED 120.0f		// degrees/sec
 
 //-----------------------------------------------------------------------------

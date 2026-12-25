@@ -37,7 +37,11 @@ public:
 
 class ConVar;
 
+#ifdef NEO_UNITY
+class CInput : public ::IInput
+#else
 class CInput : public IInput
+#endif
 {
 // Interface
 public:

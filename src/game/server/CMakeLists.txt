@@ -261,7 +261,7 @@ set(UNITY_SOURCE_SHARED
 
 set_source_files_properties(
     ${UNITY_SOURCE_SHARED}
-    PROPERTIES UNITY_GROUP shared_server
+    PROPERTIES UNITY_GROUP shared_unused_server
 )
 
 set(UNITY_SOURCE_SRC_SERVER
@@ -534,7 +534,7 @@ set(UNITY_SOURCE_SRC_SERVER
 
 set_source_files_properties(
     ${UNITY_SOURCE_SRC_SERVER}
-    PROPERTIES UNITY_GROUP src_server
+    PROPERTIES UNITY_GROUP src_temporary_entities_server
 )
 
 target_sources_grouped(
@@ -906,7 +906,7 @@ set(UNITY_SOURCE_TEMPORARY_ENTITIES
 
 set_source_files_properties(
     ${UNITY_SOURCE_TEMPORARY_ENTITIES}
-    PROPERTIES UNITY_GROUP temporary_entities_server
+    PROPERTIES UNITY_GROUP src_temporary_entities_server
 )
 
 target_sources_grouped(
@@ -1399,7 +1399,7 @@ set(UNITY_SOURCE_UNUSED
 
 set_source_files_properties(
     ${UNITY_SOURCE_UNUSED}
-    PROPERTIES UNITY_GROUP unused_server
+    PROPERTIES UNITY_GROUP src_temporary_entities_server
 )
 
 target_sources_grouped(
@@ -1461,12 +1461,12 @@ set(UNITY_SOURCE_NEO_SRC_SERVER
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_SHARED}
-    PROPERTIES UNITY_GROUP neo_shared_server
+    PROPERTIES UNITY_GROUP neo_shared_src_server
 )
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_SRC_SERVER}
-    PROPERTIES UNITY_GROUP neo_src_server
+    PROPERTIES UNITY_GROUP neo_shared_src_server
 )
 
 target_sources_grouped(
@@ -1576,7 +1576,7 @@ set(UNITY_SOURCE_NEO_BOT
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_BOT}
-    PROPERTIES UNITY_GROUP neo_bot_server
+    PROPERTIES UNITY_GROUP neo_bot_weapons_server
 )
 
 target_sources_grouped(
@@ -1688,7 +1688,7 @@ set(UNITY_SOURCE_NEO_WEAPONS
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_WEAPONS}
-    PROPERTIES UNITY_GROUP neo_weapons_server
+    PROPERTIES UNITY_GROUP neo_bot_weapons_server
 )
 
 target_sources_grouped(
@@ -1806,7 +1806,7 @@ set(UNITY_SOURCE_HL2MP_WEAPONS
 
 set_source_files_properties(
     ${UNITY_SOURCE_HL2MP_WEAPONS}
-    PROPERTIES UNITY_GROUP hl2mp_weapons_server
+    PROPERTIES UNITY_GROUP hl2mp_server
 )
 
 target_sources_grouped(
@@ -1848,7 +1848,7 @@ set(UNITY_SOURCE_NEXTBOT
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEXTBOT}
-    PROPERTIES UNITY_GROUP nextbot_server
+    PROPERTIES UNITY_GROUP hl2mp_server
 )
 
 target_sources_grouped(
@@ -1893,4 +1893,28 @@ target_sources_grouped(
     ${CMAKE_SOURCE_DIR}/game/server/NextBot/NavMeshEntities/func_nav_prerequisite.h
 
     ${UNITY_SOURCE_NEXTBOT}
+)
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/game/server/toolframework_server.cpp
+    ${CMAKE_SOURCE_DIR}/game/server/entity_tools_server.cpp
+    ${CMAKE_SOURCE_DIR}/game/server/serverbenchmark_base.cpp
+    PROPERTIES UNITY_GROUP server_misc
+)
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/game/server/vote_controller.cpp
+    ${CMAKE_SOURCE_DIR}/game/server/player_voice_listener.cpp
+    PROPERTIES UNITY_GROUP server_misc
+)
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/game/server/gamedll_replay.cpp
+    ${CMAKE_SOURCE_DIR}/game/server/vscript_server.cpp
+    PROPERTIES UNITY_GROUP server_misc
+)
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/game/server/baseentity.cpp
+    PROPERTIES UNITY_GROUP base_entity_server
 )

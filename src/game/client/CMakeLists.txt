@@ -435,7 +435,7 @@ set(UNITY_SOURCE_SHARED
 
 set_source_files_properties(
     ${UNITY_SOURCE_SHARED}
-    PROPERTIES UNITY_GROUP shared_client
+    PROPERTIES UNITY_GROUP shared_gamecontrols_neo_client
 )
 
 set(UNITY_SOURCE_SRC_CLIENT
@@ -712,6 +712,8 @@ target_sources_grouped(
     commentary_modelviewer.cpp
     flashlighteffect.cpp
     hltvcamera.cpp
+    view.cpp
+    viewrender.cpp
     hud.cpp
     hud_vehicle.cpp
     in_camera.cpp
@@ -722,8 +724,6 @@ target_sources_grouped(
     proxyplayer.cpp
     vgui_int.cpp
     vgui_netgraphpanel.cpp
-    view.cpp
-    viewrender.cpp
     weapon_selection.cpp
 )
 
@@ -862,7 +862,7 @@ set(UNITY_SOURCE_GAMECONTROLS
 
 set_source_files_properties(
     ${UNITY_SOURCE_GAMECONTROLS}
-    PROPERTIES UNITY_GROUP gamecontrols_client
+    PROPERTIES UNITY_GROUP shared_gamecontrols_neo_client
 )
 
 target_sources_grouped(
@@ -1604,7 +1604,7 @@ set(UNITY_SOURCE_NEO_SRC_CLIENT
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_SRC_CLIENT}
-    PROPERTIES UNITY_GROUP neo_src_client
+    PROPERTIES UNITY_GROUP shared_gamecontrols_neo_client
 )
 
 target_sources_grouped(
@@ -1775,7 +1775,7 @@ set(UNITY_SOURCE_NEO_SHARED
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_SHARED}
-    PROPERTIES UNITY_GROUP neo_shared_client
+    PROPERTIES UNITY_GROUP shared_gamecontrols_neo_client
 )
 
 target_sources_grouped(
@@ -1840,7 +1840,7 @@ set(UNITY_SOURCE_NEO_WEAPONS
 
 set_source_files_properties(
     ${UNITY_SOURCE_NEO_WEAPONS}
-    PROPERTIES UNITY_GROUP neo_weapons_client
+    PROPERTIES UNITY_GROUP shared_gamecontrols_neo_client
 )
 
 target_sources_grouped(
@@ -1954,7 +1954,7 @@ set(UNITY_SOURCE_HL2MP_WEAPONS
 
 set_source_files_properties(
     ${UNITY_SOURCE_HL2MP_WEAPONS}
-    PROPERTIES UNITY_GROUP hl2mp_weapons_client
+    PROPERTIES UNITY_GROUP hl2mp_client
 )
 
 target_sources_grouped(
@@ -1982,7 +1982,7 @@ set(UNITY_SOURCE_HL2MP_UI
 
 set_source_files_properties(
     ${UNITY_SOURCE_HL2MP_UI}
-    PROPERTIES UNITY_GROUP hl2mp_ui_client
+    PROPERTIES UNITY_GROUP hl2mp_client
 )
 
 target_sources_grouped(
@@ -2002,4 +2002,75 @@ target_sources_grouped(
     FILES
     ${CMAKE_SOURCE_DIR}/game/client/NextBot/C_NextBot.cpp
     ${CMAKE_SOURCE_DIR}/game/client/NextBot/C_NextBot.h
+)
+
+set_source_files_properties(
+    in_camera.cpp
+    in_joystick.cpp
+    in_main.cpp
+    in_mouse.cpp
+    in_steamcontroller.cpp
+    PROPERTIES UNITY_GROUP input_client
+)
+
+set_source_files_properties(
+    hud.cpp
+    hud_vehicle.cpp
+    PROPERTIES UNITY_GROUP hud_view_client
+)
+
+set_source_files_properties(
+    view.cpp
+    viewrender.cpp
+    PROPERTIES UNITY_GROUP hud_view_client
+)
+
+set_source_files_properties(
+    prediction.cpp
+    proxyplayer.cpp
+    PROPERTIES UNITY_GROUP prediction_client
+)
+
+set_source_files_properties(
+    c_vehicle_choreo_generic.cpp
+    c_vehicle_jeep.cpp
+    PROPERTIES UNITY_GROUP effects_vehicle_client
+)
+
+set_source_files_properties(
+    flashlighteffect.cpp
+    hltvcamera.cpp
+    particles_new.cpp
+    PROPERTIES UNITY_GROUP effects_vehicle_client
+)
+
+set_source_files_properties(
+    clientshadowmgr.cpp
+    commentary_modelviewer.cpp
+    c_vote_controller.cpp
+    steamshare.cpp
+    weapon_selection.cpp
+    PROPERTIES UNITY_GROUP client_misc
+)
+
+set_source_files_properties(
+    c_baseanimating.cpp
+    c_baseentity.cpp
+    c_baseplayer.cpp
+    c_rope.cpp
+    c_sceneentity.cpp
+    PROPERTIES UNITY_GROUP entities_client
+)
+
+set_source_files_properties(
+    toolframework_client.cpp
+    entity_client_tools.cpp
+    PROPERTIES UNITY_GROUP tooling_client
+)
+
+set_source_files_properties(
+    mp3player.cpp
+    vgui_int.cpp
+    vgui_netgraphpanel.cpp
+    PROPERTIES UNITY_GROUP vgui_media_client
 )

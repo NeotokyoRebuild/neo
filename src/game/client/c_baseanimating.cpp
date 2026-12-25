@@ -82,6 +82,7 @@ const float RUN_SPEED_ESTIMATE_SQR = 150.0f * 150.0f;
 #endif
 
 
+
 #ifdef DEBUG
 static ConVar dbganimmodel( "dbganimmodel", "" );
 #endif
@@ -6938,3 +6939,7 @@ void C_BaseAnimating::MoveBoneAttachments( C_BaseAnimating* attachTarget )
 		}
 	}
 }
+
+#ifdef NEO_UNITY
+#define CBaseAnimating C_BaseAnimating
+#endif

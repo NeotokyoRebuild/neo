@@ -1028,7 +1028,11 @@ void CHud::ProcessInput( bool bActive )
 {
 	if ( bActive )
 	{
+#ifdef NEO_UNITY
+		m_iKeyBits = ::input->GetButtonBits( 0 );
+#else
 		m_iKeyBits = input->GetButtonBits( 0 );
+#endif
 
 		// Weaponbits need to be sent down as a UserMsg now.
 		gHUD.Think();
