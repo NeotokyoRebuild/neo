@@ -182,7 +182,11 @@ void CBaseHudWeaponSelection::ProcessInput()
 			{
 				// Swallow the button
 				gHUD.m_iKeyBits &= ~IN_ATTACK;
+#ifdef NEO_UNITY
+				::input->ClearInputButton( IN_ATTACK );
+#else
 				input->ClearInputButton( IN_ATTACK );
+#endif
 			}
 
 			engine->ClientCmd( "cancelselect\n" );
@@ -201,8 +205,13 @@ void CBaseHudWeaponSelection::ProcessInput()
 			{
 				// Swallow the button
 				gHUD.m_iKeyBits &= ~(IN_ATTACK | IN_ATTACK2);
+#ifdef NEO_UNITY
+				::input->ClearInputButton( IN_ATTACK );
+				::input->ClearInputButton( IN_ATTACK2 );
+#else
 				input->ClearInputButton( IN_ATTACK );
 				input->ClearInputButton( IN_ATTACK2 );
+#endif
 			}
 
 			// select weapon
@@ -569,7 +578,11 @@ void CBaseHudWeaponSelection::SwitchToLastWeapon( void )
 	if ( !player )
 		return;
 
+#ifdef NEO_UNITY
+	::input->MakeWeaponSelection( player->GetLastWeapon() );
+#else
 	input->MakeWeaponSelection( player->GetLastWeapon() );
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -579,7 +592,11 @@ void CBaseHudWeaponSelection::SetWeaponSelected( void )
 {
 	Assert( GetSelectedWeapon() );
 	// Mark selection so that it's placed into next CUserCmd created
+#ifdef NEO_UNITY
+	::input->MakeWeaponSelection( GetSelectedWeapon() );
+#else
 	input->MakeWeaponSelection( GetSelectedWeapon() );
+#endif
 }
 
 

@@ -21,6 +21,9 @@ using namespace vgui;
 #define FOV 90.0f
 #define ZNEAR 0.1f
 #define ZFAR 2000.0f
+#ifdef NEO_UNITY
+#undef ROTATION_SPEED
+#endif
 #define ROTATION_SPEED 40.0f		// degrees/sec
 #define VIEW_DISTANCE 12.0f
 
@@ -569,6 +572,20 @@ void CVMTPreviewPanel::SetupOrthoMatrix( int nWidth, int nHeight )
 //-----------------------------------------------------------------------------
 // Power of two FB texture
 //-----------------------------------------------------------------------------
+// NEO NOTE (nullsystem): unity merges vmtpanel.cpp which defines the same helper, so rename this copy
+#ifdef NEO_UNITY
+static CTextureReference s_pVMTPreviewPowerOfTwoFBTexture;
+
+static ITexture *GetVMTPreviewPowerOfTwoFrameBufferTexture( void )
+{
+	if( !s_pVMTPreviewPowerOfTwoFBTexture )
+	{
+		s_pVMTPreviewPowerOfTwoFBTexture.Init( vgui::MaterialSystem()->FindTexture( "_rt_PowerOfTwoFB", TEXTURE_GROUP_RENDER_TARGET ) );
+	}
+	
+	return s_pVMTPreviewPowerOfTwoFBTexture;
+}
+#else
 static CTextureReference s_pPowerOfTwoFrameBufferTexture;
 
 static ITexture *GetPowerOfTwoFrameBufferTexture( void )
@@ -580,6 +597,7 @@ static ITexture *GetPowerOfTwoFrameBufferTexture( void )
 	
 	return s_pPowerOfTwoFrameBufferTexture;
 }
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -595,7 +613,11 @@ void CVMTPreviewPanel::Paint( void )
 	// Deal with refraction
 	if ( m_Material->NeedsPowerOfTwoFrameBufferTexture() )
 	{
+#ifdef NEO_UNITY
+		ITexture *pTexture = GetVMTPreviewPowerOfTwoFrameBufferTexture();
+#else
 		ITexture *pTexture = GetPowerOfTwoFrameBufferTexture();
+#endif
 		if ( pTexture && !pTexture->IsError() )
 		{
 			pRenderContext->CopyRenderTargetToTexture( pTexture );

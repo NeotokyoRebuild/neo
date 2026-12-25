@@ -287,7 +287,11 @@ void CMP3FileListPage::OnOpenContextMenu( int itemID )
 	m_hMenu->AddMenuItem( "AddToPlaylist", "#PlaylistAdd", "addsong", this );
 
 	int x, y;
+#ifdef NEO_UNITY
+	vgui::input()->GetCursorPos( x, y );
+#else
 	input()->GetCursorPos( x, y );
+#endif
 
 	m_hMenu->SetPos( x, y );
 	m_hMenu->SetVisible( true );
@@ -479,7 +483,11 @@ void CMP3PlayListPage::OnOpenContextMenu( int itemID )
 	m_hMenu->AddMenuItem( "Save", "#PlayListSave", "save", this );
 
 	int x, y;
+#ifdef NEO_UNITY
+	vgui::input()->GetCursorPos( x, y );
+#else
 	input()->GetCursorPos( x, y );
+#endif
 
 	m_hMenu->SetPos( x, y );
 	m_hMenu->SetVisible( true );
@@ -677,7 +685,11 @@ void CMP3TreeControl::OpenContextMenu()
 	m_hMenu->AddMenuItem( "AddToPlaylist", "#PlaySong", "playsong", this );
 
 	int x, y;
+#ifdef NEO_UNITY
+	vgui::input()->GetCursorPos( x, y );
+#else
 	input()->GetCursorPos( x, y );
+#endif
 
 	m_hMenu->SetPos( x, y );
 	m_hMenu->SetVisible( true );

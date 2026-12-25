@@ -2138,3 +2138,6 @@ void C_NEO_Player::ApplyViewKick()
 		m_vecViewKickVel.Init( 0, 0, 0 );
 	}
 }
+#ifdef NEO_UNITY
+#define CNEO_Player C_NEO_Player
+#endif
