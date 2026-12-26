@@ -3095,6 +3095,19 @@ void C_BaseEntity::ProcessTeleportList()
 
 		bool teleport = pCur->Teleported();
 		bool ef_nointerp = pCur->IsNoInterpolationFrame();
+
+#ifdef NEO
+		// NEO: a dying/dead remote player never teleports, so the parity flips
+		// PlayerDeathThink raises must not snap + wipe its interpolation history
+		// here. ProcessTeleportList runs in OnRenderStart before
+		// ProcessOnDataChangedEvents creates the ragdoll, whose handoff samples
+		// that history - wiping it here degenerates the ragdoll. See the
+		// override in c_baseplayer.h.
+		if ( ef_nointerp && pCur->NeoShouldPreserveInterpHistory() )
+		{
+			ef_nointerp = false;
+		}
+#endif
 	
 		if ( teleport || ef_nointerp )
 		{
