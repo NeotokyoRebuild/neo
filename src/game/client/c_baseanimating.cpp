@@ -928,7 +928,26 @@ void C_BaseAnimating::AddBaseAnimatingInterpolatedVars()
 	AddVar( m_flEncodedController, &m_iv_flEncodedController, LATCH_ANIMATION_VAR, true );
 #endif
 	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, LATCH_ANIMATION_VAR, true );
-	
+#ifdef NEO
+	// Animation jitter: For client-side animated entities the pose parameters are written every
+	// frame by the client animstate, and players never receive them over the network (see the
+	// SendPropExclude list in hl2mp_player.cpp). Left in the auto-interpolated set, the per-frame
+	// latch (OnLatchInterpolatedVariables from UpdateClientSideAnimation) feeds
+	// InterpolateServerEntities a history of client-written samples, and Interpolate() then
+	// overwrites m_flPoseParameter with a lerp of samples from ~cl_interp seconds ago. Any bone
+	// setup between that overwrite and the next animstate update (e.g. the first attachment-mask
+	// SetupBones of the frame, which runs in view->OnRenderStart before UpdateClientSideAnimations)
+	// bakes the stale pose into the bone cache; rendering then reuses those cached bones
+	// and the torso snaps by the twist accumulated over the interpolation window - scales with
+	// cl_interp_ratio, worst during fast torso-twist changes. m_flCycle below is excluded for the
+	// same reason; pose parameters are client-owned animation state and get the same treatment.
+	int poseFlags = LATCH_ANIMATION_VAR;
+	if ( m_bClientSideAnimation )
+		poseFlags |= EXCLUDE_AUTO_INTERPOLATE;
+	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, poseFlags, true );
+#else
+	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, LATCH_ANIMATION_VAR, true );
+#endif // NEO
 	int flags = LATCH_ANIMATION_VAR;
 	if ( m_bClientSideAnimation )
 		flags |= EXCLUDE_AUTO_INTERPOLATE;
