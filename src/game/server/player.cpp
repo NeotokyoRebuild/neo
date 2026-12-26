@@ -2289,11 +2289,13 @@ void CBasePlayer::PlayerDeathThink(void)
 	
 	StopAnimation();
 
+#ifdef NEO
 	// NEO TODO (Adam) consider moving IncrementInterpolationFrame() into the LIFE_DYING
 	// block above so the parity flip fires once per death instead of every 0.1s
 	// think while the corpse exists; the repeated flips keep wiping remote
 	// players' interpolation history (covered client-side for now by
-	// NeoShouldPreserveInterpHistory in c_baseplayer.h).
+	// ShouldPreserveInterpHistory in c_baseplayer.h).
+#endif // NEO
 	IncrementInterpolationFrame();
 	m_flPlaybackRate = 0.0;
 	

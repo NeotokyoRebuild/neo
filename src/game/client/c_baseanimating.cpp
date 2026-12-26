@@ -5380,9 +5380,7 @@ void C_BaseAnimating::Simulate()
 	}
 	BaseClass::Simulate();
 #ifdef NEO
-	// NEO: see NeoShouldPreserveInterpHistory (c_baseplayer.h) - don't wipe a
-	// dying/dead remote player's history on PlayerDeathThink parity flips.
-	if ( IsNoInterpolationFrame() && !NeoShouldPreserveInterpHistory() )
+	if ( IsNoInterpolationFrame() && !ShouldPreserveInterpHistory() )
 #else
 	if ( IsNoInterpolationFrame() )
 #endif

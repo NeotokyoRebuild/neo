@@ -1100,9 +1100,7 @@ void C_BasePlayer::PostDataUpdate( DataUpdateType_t updateType )
 	// If we are updated while paused, allow the player origin to be snapped by the
 	//  server if we receive a packet from the server
 #ifdef NEO
-	// NEO: keep a dying/dead remote player's interpolation history intact for the
-	// ragdoll handoff - see NeoShouldPreserveInterpHistory.
-	if ( engine->IsPaused() || ( bForceEFNoInterp && !NeoShouldPreserveInterpHistory() ) )
+	if ( engine->IsPaused() || ( bForceEFNoInterp && !ShouldPreserveInterpHistory() ) )
 #else
 	if ( engine->IsPaused() || bForceEFNoInterp )
 #endif
@@ -1477,8 +1475,7 @@ void C_BasePlayer::AddEntity( void )
 
 	// Server says don't interpolate this frame, so set previous info to new info.
 #ifdef NEO
-	// NEO: see NeoShouldPreserveInterpHistory.
-	if ( ( IsNoInterpolationFrame() && !NeoShouldPreserveInterpHistory() ) || Teleported() )
+	if ( ( IsNoInterpolationFrame() && !ShouldPreserveInterpHistory() ) || Teleported() )
 #else
 	if ( IsNoInterpolationFrame() || Teleported() )
 #endif
@@ -2428,8 +2425,7 @@ void C_BasePlayer::Simulate()
 
 	BaseClass::Simulate();
 #ifdef NEO
-	// NEO: see NeoShouldPreserveInterpHistory.
-	if ( ( IsNoInterpolationFrame() && !NeoShouldPreserveInterpHistory() ) || Teleported() )
+	if ( ( IsNoInterpolationFrame() && !ShouldPreserveInterpHistory() ) || Teleported() )
 #else
 	if ( IsNoInterpolationFrame() || Teleported() )
 #endif

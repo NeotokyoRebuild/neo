@@ -147,7 +147,7 @@ public:
 
 #ifdef NEO
 	//-----------------------------------------------------------------------------
-	// NEO fix for displaced remote-player ragdolls (issue 2098 family).
+	// Fix for displaced remote-player ragdolls.
 	//          A dying/dead remote player never teleports, so the parity flips
 	//          PlayerDeathThink raises (every 0.1s think once the death sequence
 	//          ends) have no discontinuity to guard against. Wiping the
@@ -157,15 +157,12 @@ public:
 	//          GetRagdollInitBoneArrays degenerates (d0 == d1 == cur) and the
 	//          ragdoll spawns displaced along the death-velocity vector with
 	//          zero bone velocity. Keep the history while the player is dead.
-	//          Consulted at every parity-wipe site: C_BasePlayer's
-	//          PostDataUpdate / AddEntity / Simulate, ProcessTeleportList
-	//          (runs in OnRenderStart before the ragdoll is created) and
-	//          C_BaseAnimating::Simulate. Respawn still resets through the
-	//          m_iSpawnInterpCounter path (C_HL2MP_Player::PostDataUpdate) -
-	//          the respawn snapshot carries health > 0. Local player excluded:
-	//          prediction-sensitive, and the issue concerns remote players.
+	//          Respawn still resets through the m_iSpawnInterpCounter path
+	//          (C_HL2MP_Player::PostDataUpdate) - the respawn snapshot carries 
+	//          health > 0. Local player excluded: prediction-sensitive, and the 
+	//          issue concerns remote players.
 	//-----------------------------------------------------------------------------
-	virtual bool	NeoShouldPreserveInterpHistory() const
+	virtual bool	ShouldPreserveInterpHistory() const
 	{
 		return !IsLocalPlayer() && GetHealth() <= 0;
 	}

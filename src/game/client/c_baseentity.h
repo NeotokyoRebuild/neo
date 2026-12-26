@@ -1353,9 +1353,8 @@ public:
 #ifdef NEO
 	// NEO: true when this entity's interpolation history must survive no-interp
 	// (parity) frames instead of being snapped/wiped. Overridden by
-	// C_BasePlayer for dying/dead remote players (ragdoll handoff); see the
-	// comment there. Default false: parity wipes apply as before.
-	virtual bool					NeoShouldPreserveInterpHistory() const { return false; }
+	// C_BasePlayer for dying/dead remote players (ragdoll handoff)
+	virtual bool					ShouldPreserveInterpHistory() const { return false; }
 #endif
 
 	// 

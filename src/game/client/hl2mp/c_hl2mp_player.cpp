@@ -22,7 +22,6 @@
 #include "c_neo_player.h"
 #include "neo_player_shared.h"
 #include "in_main.h"
-#include "physics.h"			// PhysGetSyncCreateTime (ragdoll-creation dump)
 #endif
 
 // Don't alias here
