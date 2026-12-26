@@ -165,4 +165,12 @@ void CSkyCamera::Activate( )
 		}
 	}
 #endif
+
+#ifndef NEO
+	// matches the behavior of fog controller
+	if ( GameRules()->IsOfficialMap() )
+	{
+		m_skyboxData.fog.radial = true;
+	}
+#endif
 }

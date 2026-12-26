@@ -1,6 +1,6 @@
 # NEOTOKYO Rebuild
 
-* NEOTOKYO rebuild in Source SDK 2013 Multiplayer (2025 TF2 SDK Update)
+* NEOTOKYO rebuild in Source SDK 2013 Multiplayer (2026-12-16 version of TF2 SDK)
 * Forked from: https://github.com/NeotokyoRevamp/neo
 * License: SOURCE 1 SDK LICENSE, see [LICENSE](LICENSE) for details
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for instructions on how the codebase works and how to contribute to it
@@ -12,6 +12,7 @@ To see the Table of Contents, please use the "Outline" feature on GitHub by clic
 
 ### Requirements
 
+* Source SDK 2013MP: [Build 27428190 (2026-12-16)](https://steamdb.info/patchnotes/27428190/)
 * Windows: [Visual Studio 2022 (MSVC v143)](https://visualstudio.microsoft.com/downloads/)
     * Make sure to include C++ development environment, C++ MFC Library, Windows 10/11 SDK, and CMake during installation
     * Please note that we do not currently officially support Visual Studio 2026
@@ -334,8 +335,8 @@ set the ConVar `cl_neo_hrtf` to `1`. As the feature is still in development, `cl
 
 ## Credits
 * [NeotokyoRevamp/neo](https://github.com/NeotokyoRevamp/neo) - Original fork source
-* [ValveSoftware/source-sdk-2013](https://github.com/ValveSoftware/source-sdk-2013) - Source SDK 2013 (2025 TF2 SDK Update)
-    * Updated as of the TF2 SDK update: [Commit 0759e2e8e179d5352d81d0d4aaded72c1704b7a9](https://github.com/ValveSoftware/source-sdk-2013/commit/0759e2e8e179d5352d81d0d4aaded72c1704b7a9)
+* [ValveSoftware/source-sdk-2013](https://github.com/ValveSoftware/source-sdk-2013) - Source SDK 2013 (2026-12-16 version of TF2 SDK)
+    * Updated as of the TF2 SDK update: [Commit 20709ee115380dea9bdab5da70243262d25ae1dd](https://github.com/ValveSoftware/source-sdk-2013/commit/20709ee115380dea9bdab5da70243262d25ae1dd)
 * [ValveSoftware/steam-audio](https://github.com/ValveSoftware/steam-audio) - For adding modern HRTF audio support
 * [Nbc66/source-sdk-2013-ce](https://github.com/Nbc66/source-sdk-2013-ce) - Community Edition for additional fixes prior to the TF2 SDK update
 * [tonysergi/source-sdk-2013](https://github.com/tonysergi/source-sdk-2013) - tonysergi's commits that were missing from the original SDK

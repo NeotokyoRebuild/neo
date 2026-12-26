@@ -189,7 +189,7 @@ float CNEOBotSquad::GetSlowestMemberIdealSpeed( bool includeLeader ) const
 
 
 //----------------------------------------------------------------------
-// Return the maximum formation error of the squad's memebers.
+// Return the maximum formation error of the squad's members.
 float CNEOBotSquad::GetMaxSquadFormationError( void ) const
 {
 	float maxError = 0.0f;

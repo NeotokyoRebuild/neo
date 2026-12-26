@@ -139,7 +139,11 @@ bool CHudHintDisplay::SetHintText( wchar_t *text )
 		{
 			//*end = 0;	//eek
 			p = end+1;
-			linelengthbytes = ( end - line ) * 2;
+#ifdef NEO
+			linelengthbytes = static_cast<int>(( end - line ) * sizeof( wchar_t ));
+#else
+			linelengthbytes = ( end - line ) * sizeof( wchar_t );
+#endif
 		}
 		else
 		{

@@ -19,6 +19,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <sys/types.h>
 #include <limits.h>
 #include <string.h>
 #ifdef NEO
@@ -138,6 +141,32 @@ extern "C"
     {
         return CALL(fopen64)( path, mode );
     }
+
+    WRAP(open, int, const char *path, int flags, ...)
+    {
+        mode_t mode = 0;
+        if ( flags & ( O_CREAT | O_TMPFILE ) )
+        {
+            va_list args;
+            va_start( args, flags );
+            mode = va_arg( args, mode_t );
+            va_end( args );
+        }
+        return CALL(open)( path, flags, mode );
+    }
+
+    WRAP(open64, int, const char *path, int flags, ...)
+    {
+        mode_t mode = 0;
+        if ( flags & ( O_CREAT | O_TMPFILE ) )
+        {
+            va_list args;
+            va_start( args, flags );
+            mode = va_arg( args, mode_t );
+            va_end( args );
+        }
+        return CALL(open64)( path, flags, mode );
+    }
 }
 #endif
 
@@ -157,6 +186,7 @@ static void UnloadSteam()
 
 }
 
+#ifdef MOD_LAUNCHER
 
 static bool LoadSteam( const char *pRootDir )
 {
@@ -269,6 +299,7 @@ static bool GetGameInstallDir( const char *pRootDir, char *pszBuf, int nBufSize 
 	return true;
 }
 
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -545,6 +576,7 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	const char *pBinaryGameDir = pRootDir;
 #else
 	const char *pBinaryGameDir = pRootDir;
+#ifdef MOD_LAUNCHER
 	char szGameInstallDir[4096];
 	if ( !GetGameInstallDir( pRootDir, szGameInstallDir, 4096 ) )
 	{
@@ -554,6 +586,7 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	pBinaryGameDir = szGameInstallDir;
 
 	SetEnvironmentVariableA( "SDK_EXEC_DIR", szGameInstallDir );
+#endif
 #endif // NEO
 
 #define LAUNCHER_DLL_PATH	"%s\\" PLATFORM_BIN_DIR "\\launcher.dll"
@@ -704,9 +737,9 @@ static void WaitForDebuggerConnect( int argc, char *argv[], int time )
 #endif // !LINUX
 
 #ifdef NEO
-#if defined( LINUX )
+#ifdef LINUX
 #include "neo_case_heal.h"
-#endif
+#endif // LINUX
 
 // The engine resolves |appid_243750| gameinfo mounts by opening the SDK Base
 // 2013 Multiplayer install path with the final word of the folder name
@@ -926,7 +959,8 @@ int main( int argc, char *argv[] )
 	}
 
 	return nStatus;
-#else
+#ifndef NEO
+#ifdef MOD_LAUNCHER
 	char moduleName[MAX_PATH];
 	if ( !GetExePath( moduleName, sizeof( moduleName ) ) )
 	{
@@ -977,13 +1011,72 @@ int main( int argc, char *argv[] )
 	new_argv.push_back(NULL);
 
 	execvp( szExecutable, new_argv.data() );
+	printf( "szExecutable: %s\n", szExecutable );
 
 	return 0;
-#endif // NEO
+#else
+
+	void *launcher = dlopen( PLATFORM_BIN_DIR "/launcher" DLL_EXT_STRING, RTLD_NOW );
+	if ( !launcher )
+	{
+		fprintf( stderr, "Failed to load the launcher\n" );
+		return 0;
+	}
+	
+	LauncherMain_t main = (LauncherMain_t)dlsym( launcher, "LauncherMain" );
+	if ( !main )
+	{
+		fprintf( stderr, "Failed to load the launcher entry proc\n" );
+		return 0;
+	}
+
+#if defined(__clang__) && !defined(OSX)
+	// When building with clang we absolutely need the allocator to always
+	// give us 16-byte aligned memory because if any objects are tagged as
+	// being 16-byte aligned then clang will generate SSE instructions to move
+	// and initialize them, and an allocator that does not respect the
+	// contract will lead to crashes. On Linux we normally use the default
+	// allocator which does not give us this alignment guarantee.
+	// The google tcmalloc allocator gives us this guarantee.
+	// Test the current allocator to make sure it gives us the required alignment.
+	void* pointers[20];
+	for (int i = 0; i < ARRAYSIZE(pointers); ++i)
+	{
+		void* p = malloc( 16 );
+		pointers[ i ] = p;
+		if ( ( (size_t)p ) & 0xF )
+		{
+			printf( "%p is not 16-byte aligned. Aborting.\n", p );
+			printf( "Pass /define:CLANG to VPC to correct this.\n" );
+			return -10;
+		}
+	}
+	for (int i = 0; i < ARRAYSIZE(pointers); ++i)
+	{
+		if ( pointers[ i ] )
+			free( pointers[ i ] );
+	}
+
+	if ( __has_feature(address_sanitizer) )
+	{
+		printf( "Address sanitizer is enabled.\n" );
+	}
+	else
+	{
+		printf( "No address sanitizer!\n" );
+	}
+#endif
+
+	WaitForDebuggerConnect( argc, argv, 30 );
+
+	return main( argc, argv );
+#endif
+#endif // ifndef NEO
 }
 
 #else
 #error
 #endif // WIN32 || POSIX
 
+#endif
 #endif

@@ -1756,7 +1756,6 @@ CScopeGuardLambdaImpl< LambdaType > MakeScopeGuardLambda( LambdaType&& lambda )
 	};
 */
 
-PLATFORM_INTERFACE bool vtune( bool resume );
 
 
 #define TEMPLATE_FUNCTION_TABLE(RETURN_TYPE, NAME, ARGS, COUNT)			\

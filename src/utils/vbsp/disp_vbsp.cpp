@@ -10,7 +10,6 @@
 #include "disp_vbsp.h"
 #include "tier0/dbg.h"
 #include "vbsp.h"
-#include "mstristrip.h"
 #include "writebsp.h"
 #include "pacifier.h"
 #include "disp_ivp.h"
@@ -518,6 +517,7 @@ void SnapRemainingVertsToSurface( CCoreDispInfo **ppListBase, ddispinfo_t *pBSPD
 
 void EmitDispLMAlphaAndNeighbors()
 {
+
 	int i;
 
 	Msg( "Finding displacement neighbors...\n" );

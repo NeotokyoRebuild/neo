@@ -19,6 +19,7 @@
 #include "loadcmdline.h"
 #include "byteswap.h"
 #include "worldvertextransitionfixup.h"
+#include "vphysics_dll.h"
 
 extern float		g_maxLightmapDimension;
 
@@ -55,6 +56,7 @@ bool		g_bKeepStaleZip = false;
 bool		g_NodrawTriggers = false;
 bool		g_DisableWaterLighting = false;
 bool		g_bAllowDetailCracks = false;
+bool		g_bNoTJuncsDetail = false;
 bool		g_bNoVirtualMesh = false;
 
 float		g_defaultLuxelSize = DEFAULT_LUXEL_SIZE;
@@ -83,6 +85,7 @@ int			entity_num;
 
 
 node_t		*block_nodes[BLOCKS_SPACE+2][BLOCKS_SPACE+2];
+
 
 //-----------------------------------------------------------------------------
 // Assign occluder areas (must happen *after* the world model is processed)
@@ -201,8 +204,10 @@ ProcessWorldModel
 ============
 */
 void SplitSubdividedFaces( node_t *headnode ); // garymcthack
+void ProcessSubModel(); // fwd decl
 void ProcessWorldModel (void)
 {
+
 	entity_t	*e;
 	tree_t		*tree = NULL;
 	qboolean	leaked;
@@ -392,32 +397,49 @@ void ProcessSubModel( )
 
 	mins[0] = mins[1] = mins[2] = MIN_COORD_INTEGER;
 	maxs[0] = maxs[1] = maxs[2] = MAX_COORD_INTEGER;
-	list = MakeBspBrushList (start, end, mins, maxs, FULL_DETAIL);
+	int nDetailScreen = FULL_DETAIL;
+	list = MakeBspBrushList( start, end, mins, maxs, nDetailScreen );
 
 	if (!nocsg)
 		list = ChopBrushes (list);
 	tree = BrushBSP (list, mins, maxs);
 	
 	// This would wind up crashing the engine because we'd have a negative leaf index in dmodel_t::headnode.
-	if ( tree->headnode->planenum == PLANENUM_LEAF )
+	if ( ( tree->headnode->planenum == PLANENUM_LEAF ) 
+		)
 	{
 		const char *pClassName = ValueForKey( e, "classname" );
 		const char *pTargetName = ValueForKey( e, "targetname" );
 		Error( "bmodel %d has no head node (class '%s', targetname '%s')", entity_num, pClassName, pTargetName );
 	}
 
-	MakeTreePortals (tree);
+	{
+		MakeTreePortals(tree);
+	}
 	
 #if DEBUG_BRUSHMODEL
 	if ( entity_num == DEBUG_BRUSHMODEL )
 		WriteGLView( tree, "tree_all" );
 #endif
 
-	MarkVisibleSides (tree, start, end, FULL_DETAIL);
+	MarkVisibleSides( tree, start, end, nDetailScreen );
 	MakeFaces (tree->headnode);
 
-	FixTjuncs( tree->headnode, NULL );
-	WriteBSP( tree->headnode, NULL );
+	if ( nDetailScreen == NO_DETAIL )
+	{
+		face_t* pLeafFaceList = NULL;
+		if ( !nodetail )
+		{
+			pLeafFaceList = MergeDetailTree( tree, start, end );
+		}
+		pLeafFaceList = FixTjuncs( tree->headnode, pLeafFaceList );
+		WriteBSP( tree->headnode, pLeafFaceList );
+	}
+	else
+	{
+		FixTjuncs( tree->headnode, NULL );
+		WriteBSP( tree->headnode, NULL );
+	}
 	
 #if DEBUG_BRUSHMODEL
 	if ( entity_num == DEBUG_BRUSHMODEL )
@@ -654,7 +676,9 @@ static void EmitOccluderBrushes()
 		occluderData.polycount = g_OccluderPolyData.Count() - occluderData.firstpoly;
 
 		// Mark this brush as not having brush geometry so it won't be re-emitted with a brush model
-		entities[entity_num].numbrushes = 0;
+		{
+			entities[ entity_num ].numbrushes = 0;
+		}
 	}
 
 	FreeTree( pOccluderTree );
@@ -837,6 +861,7 @@ void ProcessModels (void)
 		if ( !pEntity->numbrushes )
 			continue;
 
+
 		qprintf ("############### model %i ###############\n", nummodels);
 
 		BeginModel ();
@@ -858,6 +883,8 @@ void ProcessModels (void)
 		}
 	}
 
+	EndTjuncs();
+
 	// Turn the skybox into a cubemap in case we don't build env_cubemap textures.
 	Cubemap_CreateDefaultCubemaps();
 	EndBSPFile ();
@@ -866,7 +893,7 @@ void ProcessModels (void)
 
 void LoadPhysicsDLL( void )
 {
-	PhysicsDLLPath( "vphysics.dll" );
+	PhysicsDLLPath( VPhysicsDLLName() );
 }
 
 
@@ -1121,6 +1148,10 @@ int RunVBSP( int argc, char **argv )
 		{
 			g_bAllowDetailCracks = true;
 		}
+		else if ( !Q_stricmp( argv[i], "-notjuncsdetail" ) )
+		{
+			g_bNoTJuncsDetail = true;
+		}
 		else if ( !Q_stricmp( argv[i], "-novirtualmesh"))
 		{
 			g_bNoVirtualMesh = true;
@@ -1149,6 +1180,10 @@ int RunVBSP( int argc, char **argv )
 			V_StripTrailingSlash( g_szEmbedDir );
 			g_pFullFileSystem->AddSearchPath( g_szEmbedDir, "GAME", PATH_ADD_TO_TAIL );
 			g_pFullFileSystem->AddSearchPath( g_szEmbedDir, "MOD", PATH_ADD_TO_TAIL );
+		}
+		else if ( !Q_stricmp( argv[i], VPHYSICS_RUBIKON_PARAM ) )
+		{
+			// Handled by VPhysicsDLLName().
 		}
 		else if (argv[i][0] == '-')
 		{
@@ -1183,6 +1218,7 @@ int RunVBSP( int argc, char **argv )
 			"                what affects visibility.\n"
 			"  -nowater    : Get rid of water brushes.\n"
 			"  -low        : Run as an idle-priority process.\n"
+			"  -rubikon    : Use Rubikon for collision.\n"
 			"  -embed <directory>  : Use <directory> as an additional search path for assets\n"
 			"                        and embed all assets in this directory into the compiled\n"
 			"                        map\n"
@@ -1230,6 +1266,10 @@ int RunVBSP( int argc, char **argv )
 				"                    they don't need lightmaps.\n"
 				"  -keepstalezip   : Keep the BSP's zip files intact but regenerate everything\n"
 				"                    else.\n"
+				"  -notjuncsdetail : Do not resolve t-juncs for func_detail faces.\n"
+				"                    Useful for some maps, eg. d2_coast_08 where we have a lot of func_details touching each other in weird ways,\n"
+				"                    in which, where they are used, it is not helpful to resolve t-juncs as they are small, non-blocking geometry (ie. detail !!!), which just results in vertex spam that overflows.\n"
+				"                    This might be a good compromise if your map fails FixTjuncs, but you still want to use water, occluders and other features that need a tjunc fix pass to work.\n"
 				"  -virtualdispphysics : Use virtual (not precomputed) displacement collision models\n"
 				"  -xbox           : Enable mandatory xbox options\n"
 				"  -x360		   : Generate Xbox360 version of vsp\n"
