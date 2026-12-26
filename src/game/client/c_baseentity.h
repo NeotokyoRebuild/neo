@@ -1350,6 +1350,13 @@ public:
 	// Should we interpolate this tick?  (Used to be EF_NOINTERP)
 	bool							IsNoInterpolationFrame();
 
+#ifdef NEO
+	// NEO: true when this entity's interpolation history must survive no-interp
+	// (parity) frames instead of being snapped/wiped. Overridden by
+	// C_BasePlayer for dying/dead remote players (ragdoll handoff)
+	virtual bool					ShouldPreserveInterpHistory() const { return false; }
+#endif
+
 	// 
 	int								m_nNextThinkTick;
 	int								m_nLastThinkTick;

@@ -5379,7 +5379,11 @@ void C_BaseAnimating::Simulate()
 		DoAnimationEvents( GetModelPtr() );
 	}
 	BaseClass::Simulate();
+#ifdef NEO
+	if ( IsNoInterpolationFrame() && !ShouldPreserveInterpHistory() )
+#else
 	if ( IsNoInterpolationFrame() )
+#endif
 	{
 		ResetLatched();
 	}

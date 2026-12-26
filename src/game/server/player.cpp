@@ -2289,6 +2289,13 @@ void CBasePlayer::PlayerDeathThink(void)
 	
 	StopAnimation();
 
+#ifdef NEO
+	// NEO TODO (Adam) consider moving IncrementInterpolationFrame() into the LIFE_DYING
+	// block above so the parity flip fires once per death instead of every 0.1s
+	// think while the corpse exists; the repeated flips keep wiping remote
+	// players' interpolation history (covered client-side for now by
+	// ShouldPreserveInterpHistory in c_baseplayer.h).
+#endif // NEO
 	IncrementInterpolationFrame();
 	m_flPlaybackRate = 0.0;
 	
@@ -5365,6 +5372,16 @@ void CBasePlayer::Spawn( void )
 	SetEffects( effects );
 
 	IncrementInterpolationFrame();
+
+#ifdef NEO
+	// m_iRespawnFrames caps how long PlayerDeathThink waits for the death
+	// animation (60 thinks), but it is only cleared in that function's respawn
+	// branch - bot respawns (neo_bot_dead.cpp) bypass it, so the counter leaks
+	// across deaths and the gate is skipped on the first think of every later
+	// death, flipping the interpolation frame right in the ragdoll's arrival
+	// window. Reset per spawn so the cap applies to each death.
+	m_iRespawnFrames = 0;
+#endif // NEO
 
 	// Initialize the fog and postprocess controllers.
 	InitFogController();

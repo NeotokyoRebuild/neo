@@ -3095,6 +3095,13 @@ void C_BaseEntity::ProcessTeleportList()
 
 		bool teleport = pCur->Teleported();
 		bool ef_nointerp = pCur->IsNoInterpolationFrame();
+
+#ifdef NEO
+		if ( ef_nointerp && pCur->ShouldPreserveInterpHistory() )
+		{
+			ef_nointerp = false;
+		}
+#endif
 	
 		if ( teleport || ef_nointerp )
 		{

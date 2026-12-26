@@ -145,6 +145,29 @@ public:
 	virtual bool	IsPlayer( void ) const { return true; }
 	virtual int		GetHealth() const { return m_iHealth; }
 
+#ifdef NEO
+	//-----------------------------------------------------------------------------
+	// Fix for displaced remote-player ragdolls.
+	//          A dying/dead remote player never teleports, so the parity flips
+	//          PlayerDeathThink raises (every 0.1s think once the death sequence
+	//          ends) have no discontinuity to guard against. Wiping the
+	//          interpolation history on a flip (ResetLatched -> Reset) freezes
+	//          the state at ~interp-amount-stale and destroys the sample window
+	//          the ragdoll handoff needs: CreateHL2MPRagdoll ->
+	//          GetRagdollInitBoneArrays degenerates (d0 == d1 == cur) and the
+	//          ragdoll spawns displaced along the death-velocity vector with
+	//          zero bone velocity. Keep the history while the player is dead.
+	//          Respawn still resets through the m_iSpawnInterpCounter path
+	//          (C_HL2MP_Player::PostDataUpdate) - the respawn snapshot carries 
+	//          health > 0. Local player excluded: prediction-sensitive, and the 
+	//          issue concerns remote players.
+	//-----------------------------------------------------------------------------
+	virtual bool	ShouldPreserveInterpHistory() const
+	{
+		return !IsLocalPlayer() && GetHealth() <= 0;
+	}
+#endif
+
 	int		GetBonusProgress() const { return m_iBonusProgress; }
 	int		GetBonusChallenge() const { return m_iBonusChallenge; }
 
