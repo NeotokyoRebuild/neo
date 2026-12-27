@@ -210,6 +210,7 @@ IMPLEMENT_CLIENTCLASS_DT(C_BaseAnimating, DT_BaseAnimating, CBaseAnimating)
 	RecvPropFloat( RECVINFO( m_flFadeScale ) ),
 #ifdef NEO
 	RecvPropBool( RECVINFO( m_bIsGib ) ),
+	RecvPropVector( RECVINFO( m_vNeoInitialVelocity ) ),
 #endif // NEO
 
 END_RECV_TABLE()
@@ -779,6 +780,8 @@ C_BaseAnimating::C_BaseAnimating() :
 	m_flCycle = 0;
 	m_flOldCycle = 0;
 #ifdef NEO
+	m_bIsGib = false;
+	m_vNeoInitialVelocity = vec3_origin;
 	m_flNeoCreateTime = gpGlobals->curtime;
 #endif // NEO
 }
@@ -4900,6 +4903,19 @@ void C_BaseAnimating::NotifyShouldTransmit( ShouldTransmitState_t state )
 void C_BaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 {
 	BaseClass::PostDataUpdate( updateType );
+
+#ifdef NEO
+	// Gibs are freshly created entities with no interpolation history. Seed a fake
+	// past from their replicated initial velocity so they interpolate smoothly
+	// instead of freezing at their spawn position.
+	if ( m_bIsGib && updateType == DATA_UPDATE_CREATED )
+	{
+		bool bHaveVelocity = m_vNeoInitialVelocity.LengthSqr() > 0.f;
+
+		if ( bHaveVelocity )
+			SeedFakeOriginHistory( m_vNeoInitialVelocity );
+	}
+#endif // NEO
 
 	if ( m_bClientSideAnimation )
 	{

@@ -239,6 +239,57 @@ CNEOBaseCombatWeapon::CNEOBaseCombatWeapon( void )
 	m_bTriggerReset = true;
 }
 
+#ifdef GAME_DLL
+//-----------------------------------------------------------------------------
+// Purpose: Replicate the drop velocity to clients so they can seed fake
+//          interpolation history for dropped weapons (death drops, manual
+//          drops) instead of freezing them at the drop position.
+//-----------------------------------------------------------------------------
+void CNEOBaseCombatWeapon::Drop( const Vector &vecVelocity )
+{
+	m_vNeoInitialVelocity = vecVelocity;
+	BaseClass::Drop( vecVelocity );
+}
+#endif // GAME_DLL
+
+#ifdef CLIENT_DLL
+//-----------------------------------------------------------------------------
+// Purpose: Detects the carry -> drop transition and seeds fake interpolation
+//          history so dropped weapons don't freeze on clients. Dropped weapons
+//          don't receive DATA_UPDATE_CREATED (the entity persists from when it
+//          was being carried), so we watch for the state transition instead;
+//          the created case covers entities that first appear already dropped.
+//-----------------------------------------------------------------------------
+void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
+{
+	BaseClass::PostDataUpdate( updateType );
+
+	if ( m_iState == WEAPON_NOT_CARRIED &&
+		( updateType == DATA_UPDATE_CREATED || m_iOldState != WEAPON_NOT_CARRIED ) )
+	{
+		bool bHaveVelocity = m_vNeoInitialVelocity.LengthSqr() > 0.f;
+
+		// A weapon that just left the carry state is no longer the local
+		// player's carried weapon, but HL2MP keeps it predictable for a
+		// packet or two: ShouldPredict() is "owner == local player", and
+		// OnDataChanged() only shuts predictability down once the server
+		// clears the owner - the drop packet itself still carries the owner.
+		// While predictable, the engine interpolates the weapon on the
+		// player's predicted-time clock with a 1-tick window, so the render
+		// time lands past the end of the seeded fake history: the weapon
+		// pops forward at the drop point before snapping back onto the
+		// curve. Shut predictability down here - one packet earlier than
+		// OnDataChanged would - so the weapon renders on the normal
+		// interpolation clock from its first frame, like grenades and gibs.
+		if ( GetPredictable() )
+			ShutdownPredictable();
+
+		if ( bHaveVelocity )
+			SeedFakeOriginHistory( m_vNeoInitialVelocity );
+	}
+}
+#endif // CLIENT_DLL
+
 const CNEOWeaponInfo &CNEOBaseCombatWeapon::GetNEOWpnData() const
 {
 	const FileWeaponInfo_t *pWeaponInfo = &GetWpnData();

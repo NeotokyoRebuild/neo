@@ -137,8 +137,13 @@ public:
 	virtual void Activate() override;
 	virtual void Detach() override;
 
+#ifdef GAME_DLL
+	virtual void Drop( const Vector &vecVelocity ) override;
+#endif
+
 #ifdef CLIENT_DLL
 	virtual void ClientThink() override;
+	virtual void PostDataUpdate( DataUpdateType_t updateType ) override;
 #endif // CLIENT_DLL
 
 	virtual void Equip(CBaseCombatCharacter* pOwner) override;

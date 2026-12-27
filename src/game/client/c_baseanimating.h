@@ -609,6 +609,7 @@ protected:
 
 #ifdef NEO
 	bool							m_bIsGib;
+	Vector							m_vNeoInitialVelocity;
 public:
 	float							m_flNeoCreateTime;
 #endif // NEO

@@ -443,6 +443,10 @@ protected:
 	CNetworkVar( float, m_flFadeScale );	// Scale applied to min / max
 #ifdef NEO
 	CNetworkVar( bool, m_bIsGib );
+	// Initial velocity replicated so clients can seed fake interpolation history
+	// for entities that appear without any (gibs, dropped weapons), instead of
+	// freezing at their spawn position.
+	CNetworkVar( Vector, m_vNeoInitialVelocity );
 #endif // NEO
 
 public:

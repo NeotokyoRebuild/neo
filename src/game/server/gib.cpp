@@ -236,6 +236,12 @@ void CGib::InitGib( CBaseEntity *pVictim, float fMinVelocity, float fMaxVelocity
 		
 		AdjustVelocityBasedOnHealth( pVictim->m_iHealth, vecNewVelocity );
 
+#ifdef NEO
+		// Replicate the gib's initial velocity so clients can seed fake
+		// interpolation history and the gib doesn't freeze at its spawn position.
+		m_vNeoInitialVelocity = vecNewVelocity;
+#endif
+
 		// Attempt to be physical if we can
 		if ( VPhysicsInitNormal( SOLID_BBOX, 0, false ) )
 		{
