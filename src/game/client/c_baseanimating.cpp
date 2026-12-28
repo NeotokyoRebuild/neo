@@ -4906,7 +4906,7 @@ void C_BaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 
 #ifdef NEO
 	// Server gibs don't have a linked client-side class, seed history here so they start moving immediately
-	if (m_bIsGib && updateType == DATA_UPDATE_CREATED && m_vInitialVelocity.LengthSqr() > 0.f)
+	if (m_bIsGib && updateType == DATA_UPDATE_CREATED)
 	{
 		SeedFakeOriginHistory(m_vInitialVelocity);
 	}

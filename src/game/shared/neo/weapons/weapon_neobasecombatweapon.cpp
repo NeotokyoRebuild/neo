@@ -255,8 +255,6 @@ void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 	if ( m_iState == WEAPON_NOT_CARRIED &&
 		( updateType == DATA_UPDATE_CREATED || m_iOldState != WEAPON_NOT_CARRIED ) )
 	{
-		const bool bHaveVelocity = m_vInitialVelocity.LengthSqr() > 0.f;
-
 		// A weapon that just left the carry state is no longer the local
 		// player's carried weapon, but HL2MP keeps it predictable for a
 		// packet or two: ShouldPredict() is "owner == local player", and
@@ -272,8 +270,7 @@ void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 		if ( GetPredictable() )
 			ShutdownPredictable();
 
-		if ( bHaveVelocity )
-			SeedFakeOriginHistory( m_vInitialVelocity );
+		SeedFakeOriginHistory( m_vInitialVelocity );
 	}
 }
 #endif // CLIENT_DLL

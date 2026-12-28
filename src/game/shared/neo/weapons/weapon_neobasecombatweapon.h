@@ -139,6 +139,7 @@ public:
 
 #ifdef GAME_DLL
 	virtual void Drop( const Vector &vecVelocity ) override;
+	void AddInitialVelocity(const Vector& vecVelocity) { m_vInitialVelocity += vecVelocity; }
 #endif
 
 #ifdef CLIENT_DLL

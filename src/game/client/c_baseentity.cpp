@@ -45,6 +45,10 @@
 #include "c_tf_player.h"
 #endif
 
+#ifdef NEO
+#include "movevars_shared.h"
+#endif // NEO
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -1568,7 +1572,7 @@ CInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
 
 #ifdef NEO
 // How far behind the spawn/drop point the fake interpolation history may place an entity.
-static float NEO_FAKE_HISTORY_MAX_DISTANCE = 64.0f;
+static float NEO_FAKE_HISTORY_MAX_DISTANCE = 16.0f;
 
 void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float historyDuration )
 {
@@ -1614,22 +1618,53 @@ void C_BaseEntity::ApplyFakeHistory()
 		flDuration *= flScale;
 	}
 
-	float flT0 = changeTime - flDuration;
-	Vector vFakePast = vOrigin;
-	vFakePast -= vBack;
+	// The fake span has to cover the whole render window, or the render time
+	// (curtime - interpolation amount) starts out older than the oldest sample
+	// and the engine holds the entity frozen at it until the window walks into
+	// the span.
+	float flMinDuration = GetInterpolationAmount( LATCH_SIMULATION_VAR ) + 0.05f;
+	if ( flDuration < flMinDuration )
+	{
+		vBack *= ( flMinDuration / flDuration );
+		flDuration = flMinDuration;
+	}
 
-	// Sample the quadratic ease-in P(s) = vFakePast + vBack * s^2 for s in [0, 1]
-	// so the interpolator (hermite across 3+ samples) traces an accelerating curve.
+	// Gravity: The term is quadratic in the time before the current
+	// origin, so it contributes no velocity at the hand-off and the ease-in,
+	// velocity is unaffected.
+	float flGravity = GetGravity();
+	if ( flGravity == 0.0f )
+	{
+		flGravity = 1.0f;
+	}
+	const Vector vGravity( 0, 0, -flGravity * GetCurrentGravity() );
+
+	float flT0 = changeTime - flDuration;
+
+	// Sample the curve for s in [0, 1] (s = 0 is the oldest sample, s = 1 the
+	// newest, sitting at the current origin) so the interpolator (hermite
+	// across 3+ samples) traces the accelerating motion:
+	//   ease-in:  vOrigin - vBack * (1 - s^2) - accelerates from rest and
+	//             reaches vOrigin with the initial velocity at s = 1
+	//   gravity:  -0.5 * vGravity * tau^2, tau = flDuration * (1 - s) - holds
+	//             the fake past above the spawn point and eases it down into
+	//             the origin
 	const int cSamples = 5;
 	for ( int i = 0; i < cSamples; i++ )
 	{
 		float flS = (float)i / (float)( cSamples - 1 );
 		float flTime = flT0 + flDuration * flS;
+		float flTau = flDuration * ( 1.0f - flS );
+
+		Vector vPos = vOrigin;
 
 		Vector vScaled = vBack;
-		vScaled *= ( flS * flS );
-		Vector vPos = vFakePast;
-		vPos += vScaled;
+		vScaled *= ( 1.0f - flS * flS );
+		vPos -= vScaled;
+
+		vScaled = vGravity;
+		vScaled *= ( 0.5f * flTau * flTau );
+		vPos -= vScaled;
 
 		interpolator.AddToHead( flTime, &vPos, false );
 	}
