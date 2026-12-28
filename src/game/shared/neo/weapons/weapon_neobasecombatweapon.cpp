@@ -242,12 +242,11 @@ CNEOBaseCombatWeapon::CNEOBaseCombatWeapon( void )
 #ifdef GAME_DLL
 //-----------------------------------------------------------------------------
 // Purpose: Replicate the drop velocity to clients so they can seed fake
-//          interpolation history for dropped weapons (death drops, manual
-//          drops) instead of freezing them at the drop position.
+//          interpolation history for dropped weapons
 //-----------------------------------------------------------------------------
 void CNEOBaseCombatWeapon::Drop( const Vector &vecVelocity )
 {
-	m_vNeoInitialVelocity = vecVelocity;
+	m_vInitialVelocity = vecVelocity;
 	BaseClass::Drop( vecVelocity );
 }
 #endif // GAME_DLL
@@ -255,10 +254,7 @@ void CNEOBaseCombatWeapon::Drop( const Vector &vecVelocity )
 #ifdef CLIENT_DLL
 //-----------------------------------------------------------------------------
 // Purpose: Detects the carry -> drop transition and seeds fake interpolation
-//          history so dropped weapons don't freeze on clients. Dropped weapons
-//          don't receive DATA_UPDATE_CREATED (the entity persists from when it
-//          was being carried), so we watch for the state transition instead;
-//          the created case covers entities that first appear already dropped.
+//          history so dropped weapons don't freeze on clients.
 //-----------------------------------------------------------------------------
 void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 {
@@ -267,7 +263,7 @@ void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 	if ( m_iState == WEAPON_NOT_CARRIED &&
 		( updateType == DATA_UPDATE_CREATED || m_iOldState != WEAPON_NOT_CARRIED ) )
 	{
-		bool bHaveVelocity = m_vNeoInitialVelocity.LengthSqr() > 0.f;
+		const bool bHaveVelocity = m_vInitialVelocity.LengthSqr() > 0.f;
 
 		// A weapon that just left the carry state is no longer the local
 		// player's carried weapon, but HL2MP keeps it predictable for a
@@ -285,7 +281,7 @@ void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 			ShutdownPredictable();
 
 		if ( bHaveVelocity )
-			SeedFakeOriginHistory( m_vNeoInitialVelocity );
+			SeedFakeOriginHistory( m_vInitialVelocity );
 	}
 }
 #endif // CLIENT_DLL

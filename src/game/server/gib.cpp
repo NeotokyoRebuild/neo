@@ -239,7 +239,7 @@ void CGib::InitGib( CBaseEntity *pVictim, float fMinVelocity, float fMaxVelocity
 #ifdef NEO
 		// Replicate the gib's initial velocity so clients can seed fake
 		// interpolation history and the gib doesn't freeze at its spawn position.
-		m_vNeoInitialVelocity = vecNewVelocity;
+		m_vInitialVelocity = vecNewVelocity;
 #endif
 
 		// Attempt to be physical if we can

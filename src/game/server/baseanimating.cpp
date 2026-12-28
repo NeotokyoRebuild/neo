@@ -268,7 +268,7 @@ IMPLEMENT_SERVERCLASS_ST(CBaseAnimating, DT_BaseAnimating)
 	SendPropFloat( SENDINFO( m_flFadeScale ), 0, SPROP_NOSCALE ),
 #ifdef NEO
 	SendPropBool( SENDINFO( m_bIsGib ) ),
-	SendPropVector( SENDINFO( m_vNeoInitialVelocity ), 20, 0, -3000, 3000 ),
+	SendPropVector( SENDINFO( m_vInitialVelocity ), 20, 0, -3000, 3000 ),
 #endif // NEO
 
 END_SEND_TABLE()
@@ -342,7 +342,7 @@ CBaseAnimating::CBaseAnimating()
 	m_fBoneCacheFlags = 0;
 #ifdef NEO
 	m_bIsGib = false;
-	m_vNeoInitialVelocity = vec3_origin;
+	m_vInitialVelocity = vec3_origin;
 #endif // NEO
 }
 

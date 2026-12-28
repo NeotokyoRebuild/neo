@@ -60,10 +60,25 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 
 		if ( type == DATA_UPDATE_CREATED )
 		{
+#ifdef NEO
 			// Now stick our initial velocity into the interpolation history so
-			// the projectile starts out moving right off the bat instead of
-			// freezing at its spawn position.
+			// the projectile starts moving immediately
 			SeedFakeOriginHistory( m_vInitialVelocity );
+#else
+			// Now stick our initial velocity into the interpolation history 
+			CInterpolatedVar< Vector > &interpolator = GetOriginInterpolator();
+
+			interpolator.ClearHistory();
+			float changeTime = GetLastChangeTime( LATCH_SIMULATION_VAR );
+
+			// Add a sample 1 second back.
+			Vector vCurOrigin = GetLocalOrigin() - m_vInitialVelocity;
+			interpolator.AddToHead( changeTime - 1.0, &vCurOrigin, false );
+
+			// Add the current sample.
+			vCurOrigin = GetLocalOrigin();
+			interpolator.AddToHead( changeTime, &vCurOrigin, false );
+#endif // NEO
 		}
 	}
 

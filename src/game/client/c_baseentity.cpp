@@ -1030,10 +1030,10 @@ void C_BaseEntity::Clear( void )
 	m_flAnimTime = 0;
 	m_flSimulationTime = 0;
 #ifdef NEO
-	m_bNeoFakeHistoryPending = false;
-	m_vNeoFakeHistoryVelocity.Init();
-	m_flNeoFakeHistoryDuration = 0;
-	m_flNeoFakeHistoryExpire = 0;
+	m_bFakeHistoryPending = false;
+	m_vFakeHistoryVelocity.Init();
+	m_flFakeHistoryDuration = 0;
+	m_flFakeHistoryExpire = 0;
 #endif
 	SetSolid( SOLID_NONE );
 	SetSolidFlags( 0 );
@@ -1567,32 +1567,25 @@ CInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
 }
 
 #ifdef NEO
-//-----------------------------------------------------------------------------
-// How far behind the spawn/drop point the fake interpolation history may place
-// an entity. Keeps fast-moving gibs and weapons from appearing to materialize a
-// long way from where they actually spawned - the object eases in from just
-// behind the spawn point instead of jumping backwards along a long fake past.
-//-----------------------------------------------------------------------------
-#define NEO_FAKE_HISTORY_MAX_BACK	64.0f
-#endif
+// How far behind the spawn/drop point the fake interpolation history may place an entity.
+static float NEO_FAKE_HISTORY_MAX_DISTANCE = 64.0f;
 
 //-----------------------------------------------------------------------------
 // Purpose: Seeds the origin interpolation history with a fake past so entities
 //          that appear on the client with no history (projectiles, dropped
 //          weapons, gibs) interpolate smoothly instead of freezing at their
-//          spawn position until enough real samples accumulate. The fake past
-//          is an ease-in curve written by ApplyNeoFakeHistory().
+//          spawn position until enough real samples accumulate.
 //-----------------------------------------------------------------------------
 void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float historyDuration )
 {
 	// Remember the seed so ResetLatched() can re-apply it if the engine wipes the
 	// history (no-interp frame / teleport / model change / prediction error).
-	m_bNeoFakeHistoryPending = true;
-	m_vNeoFakeHistoryVelocity = initialVelocity;
-	m_flNeoFakeHistoryDuration = historyDuration;
-	m_flNeoFakeHistoryExpire = gpGlobals->curtime + historyDuration + 2.0f;
+	m_bFakeHistoryPending = true;
+	m_vFakeHistoryVelocity = initialVelocity;
+	m_flFakeHistoryDuration = historyDuration;
+	m_flFakeHistoryExpire = gpGlobals->curtime + historyDuration + 2.0f;
 
-	ApplyNeoFakeHistory();
+	ApplyFakeHistory();
 
 	// The engine only adds an entity to the interpolation list from
 	// OnLatchInterpolatedVariables(), gated by ShouldInterpolate() - which a
@@ -1600,15 +1593,10 @@ void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float h
 	// (PVS) hasn't settled yet. OnRenderStart interpolates (step 1) BEFORE it
 	// processes data events / runs PostDataUpdate / seeds the fake history (step 2),
 	// so such an entity renders at its raw spawn origin until the *next* packet
-	// re-latches it and finally adds it (~50ms for a grenade) - reading as a
-	// split-second flash at the spawn point before the curve snaps it backwards.
-	// Force it onto the list now so the next frame interpolates it along the seeded
-	// curve instead. Idempotent; the origin watcher already has m_bNeedsToInterpolate
-	// set by the creation-frame latch, so Interp_Interpolate will actually run it.
+	// re-latches it and finally adds it. Force it onto the list now.
 	AddToInterpolationList();
 }
 
-#ifdef NEO
 //-----------------------------------------------------------------------------
 // Purpose: Writes the fake history into the origin interpolator as a short
 //          ease-in curve: the object accelerates from rest at the fake past and
@@ -1616,30 +1604,27 @@ void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float h
 //          changeTime, so the rendered path hands off smoothly to the real
 //          motion instead of snapping. The back-offset (and the duration that
 //          produces it) are clamped so the entity never appears far from its
-//          spawn point. Re-runnable: the samples lie on the entity's motion
-//          trajectory, so re-writing them after an engine reset is seamless.
+//          spawn point.
 //-----------------------------------------------------------------------------
-void C_BaseEntity::ApplyNeoFakeHistory()
+void C_BaseEntity::ApplyFakeHistory()
 {
 	CInterpolatedVar< Vector > &interpolator = GetOriginInterpolator();
 
 	interpolator.ClearHistory();
-	float changeTime = GetLastChangeTime( LATCH_SIMULATION_VAR );
+	const float changeTime = GetLastChangeTime( LATCH_SIMULATION_VAR );
 	const Vector vOrigin = GetLocalOrigin();
 
 	// Under constant acceleration from 0 to V over duration D, the object covers
 	// 0.5 * V * D. That's the distance the fake past sits behind the current origin.
-	float flDuration = m_flNeoFakeHistoryDuration;
-	Vector vBack = m_vNeoFakeHistoryVelocity;
+	float flDuration = m_flFakeHistoryDuration;
+	Vector vBack = m_vFakeHistoryVelocity;
 	vBack *= ( flDuration * 0.5f );
 
-	// Clamp how far behind the spawn point the fake past may reach. Scaling the
-	// offset and the duration together leaves the terminal velocity (2 * offset / D,
-	// which equals V) - and therefore the handoff to the real motion - unchanged.
+	// Clamp how far behind the spawn point the fake past may reach.
 	float flBackLen = vBack.Length();
-	if ( flBackLen > NEO_FAKE_HISTORY_MAX_BACK )
+	if ( flBackLen > NEO_FAKE_HISTORY_MAX_DISTANCE )
 	{
-		float flScale = NEO_FAKE_HISTORY_MAX_BACK / flBackLen;
+		float flScale = NEO_FAKE_HISTORY_MAX_DISTANCE / flBackLen;
 		vBack *= flScale;
 		flDuration *= flScale;
 	}
@@ -1664,8 +1649,8 @@ void C_BaseEntity::ApplyNeoFakeHistory()
 		interpolator.AddToHead( flTime, &vPos, false );
 	}
 }
-#endif
 
+#endif
 //-----------------------------------------------------------------------------
 // Purpose: Return a per-entity shadow cast direction
 //-----------------------------------------------------------------------------
@@ -2977,6 +2962,7 @@ int CBaseEntity::BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QA
 {
 	// Don't mess with the world!!!
 	bNoMoreChanges = 1;
+
 
 	// These get moved to the parent position automatically
 	if ( IsFollowingEntity() || !IsInterpolationEnabled() )
@@ -6041,23 +6027,20 @@ void C_BaseEntity::ResetLatched()
 #ifdef NEO
 	// The engine just wiped the interpolation history (this runs on no-interp
 	// frames, teleports, model changes and prediction errors). If this entity has
-	// a pending fake-history seed that hasn't expired, rewrite it so the render
-	// window still has believable motion to interpolate across - but only when
-	// the remaining samples don't already cover the render window, so healthy
-	// history is never discarded.
-	if ( m_bNeoFakeHistoryPending )
+	// a pending fake-history seed that hasn't expired, rewrite it.
+	if ( m_bFakeHistoryPending )
 	{
-		if ( gpGlobals->curtime > m_flNeoFakeHistoryExpire )
+		if ( gpGlobals->curtime > m_flFakeHistoryExpire )
 		{
-			m_bNeoFakeHistoryPending = false;
+			m_bFakeHistoryPending = false;
 		}
 		else
 		{
-			float flRenderFrom = gpGlobals->curtime - GetInterpolationAmount( LATCH_SIMULATION_VAR );
-			float flOldest = GetOriginInterpolator().GetOldestEntry();
+			const float flRenderFrom = gpGlobals->curtime - GetInterpolationAmount( LATCH_SIMULATION_VAR );
+			const float flOldest = GetOriginInterpolator().GetOldestEntry();
 			if ( flOldest < 0.001f || flOldest > flRenderFrom )
 			{
-				ApplyNeoFakeHistory();
+				ApplyFakeHistory();
 			}
 		}
 	}
