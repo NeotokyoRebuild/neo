@@ -1323,6 +1323,12 @@ public:
 	float							m_flOldSimulationTime;
 #ifdef NEO
 	float							m_flLastOriginChangeTime;
+	// Fake interpolation history seed state: re-applied by ResetLatched() if the
+	// engine wipes the history before the fake span has served its purpose.
+	bool							m_bFakeHistoryPending;
+	Vector							m_vFakeHistoryVelocity;
+	float							m_flFakeHistoryDuration;
+	float							m_flFakeHistoryExpire;
 #endif // NEO
 	
 	float							m_flCreateTime;
@@ -1407,6 +1413,17 @@ public:
 
 	CInterpolatedVar< QAngle >& GetRotationInterpolator();
 	CInterpolatedVar< Vector >& GetOriginInterpolator();
+#ifdef NEO
+
+	// Seeds the origin interpolation history with a fake past so that entities
+	// which appear on the client without any history have something believable to 
+	// interpolate from instead of freezing at their spawn position.
+	void							SeedFakeOriginHistory( const Vector &initialVelocity, float historyDuration = 1.0f );
+	// Re-applies the seeded fake history after the engine wipes it (ResetLatched ->
+	// Interp_Reset -> watcher->Reset() runs on no-interp frames, teleports, model
+	// changes and prediction errors, and would otherwise discard the seed).
+	void							ApplyFakeHistory();
+#endif
 	virtual bool					AddRagdollToFadeQueue( void ) { return true; }
 
 	// Dirty bits

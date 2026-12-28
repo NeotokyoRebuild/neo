@@ -443,6 +443,7 @@ protected:
 	CNetworkVar( float, m_flFadeScale );	// Scale applied to min / max
 #ifdef NEO
 	CNetworkVar( bool, m_bIsGib );
+	CNetworkVar( Vector, m_vInitialVelocity );
 #endif // NEO
 
 public:

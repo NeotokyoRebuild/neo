@@ -45,6 +45,10 @@
 #include "c_tf_player.h"
 #endif
 
+#ifdef NEO
+#include "movevars_shared.h"
+#endif // NEO
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -1029,6 +1033,12 @@ void C_BaseEntity::Clear( void )
 	m_nModelIndex = 0;
 	m_flAnimTime = 0;
 	m_flSimulationTime = 0;
+#ifdef NEO
+	m_bFakeHistoryPending = false;
+	m_vFakeHistoryVelocity.Init();
+	m_flFakeHistoryDuration = 0;
+	m_flFakeHistoryExpire = 0;
+#endif
 	SetSolid( SOLID_NONE );
 	SetSolidFlags( 0 );
 	SetMoveCollide( MOVECOLLIDE_DEFAULT );
@@ -1560,6 +1570,107 @@ CInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
 	return m_iv_vecOrigin;
 }
 
+#ifdef NEO
+// How far behind the spawn/drop point the fake interpolation history may place an entity.
+static float NEO_FAKE_HISTORY_MAX_DISTANCE = 16.0f;
+
+void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float historyDuration )
+{
+	// Remember the seed so ResetLatched() can re-apply it if the engine wipes the
+	// history (no-interp frame / teleport / model change / prediction error).
+	m_bFakeHistoryPending = true;
+	m_vFakeHistoryVelocity = initialVelocity;
+	m_flFakeHistoryDuration = historyDuration;
+	m_flFakeHistoryExpire = gpGlobals->curtime + historyDuration + 2.0f;
+
+	ApplyFakeHistory();
+
+	// The engine only adds an entity to the interpolation list from
+	// OnLatchInterpolatedVariables(), gated by ShouldInterpolate() - which a
+	// freshly created entity often fails on its creation frame because visibility
+	// (PVS) hasn't settled yet. OnRenderStart interpolates (step 1) BEFORE it
+	// processes data events / runs PostDataUpdate / seeds the fake history (step 2),
+	// so such an entity renders at its raw spawn origin until the *next* packet
+	// re-latches it and finally adds it. Force it onto the list now.
+	AddToInterpolationList();
+}
+
+void C_BaseEntity::ApplyFakeHistory()
+{
+	CInterpolatedVar< Vector > &interpolator = GetOriginInterpolator();
+
+	interpolator.ClearHistory();
+	const float changeTime = GetLastChangeTime( LATCH_SIMULATION_VAR );
+	const Vector vOrigin = GetLocalOrigin();
+
+	// Under constant acceleration from 0 to V over duration D, the object covers
+	// 0.5 * V * D. That's the distance the fake past sits behind the current origin.
+	float flDuration = m_flFakeHistoryDuration;
+	Vector vBack = m_vFakeHistoryVelocity;
+	vBack *= ( flDuration * 0.5f );
+
+	// Clamp how far behind the spawn point the fake past may reach.
+	float flBackLen = vBack.Length();
+	if ( flBackLen > NEO_FAKE_HISTORY_MAX_DISTANCE )
+	{
+		float flScale = NEO_FAKE_HISTORY_MAX_DISTANCE / flBackLen;
+		vBack *= flScale;
+		flDuration *= flScale;
+	}
+
+	// The fake span has to cover the whole render window, or the render time
+	// (curtime - interpolation amount) starts out older than the oldest sample
+	// and the engine holds the entity frozen at it until the window walks into
+	// the span.
+	float flMinDuration = GetInterpolationAmount( LATCH_SIMULATION_VAR ) + 0.05f;
+	if ( flDuration < flMinDuration )
+	{
+		vBack *= ( flMinDuration / flDuration );
+		flDuration = flMinDuration;
+	}
+
+	// Gravity: The term is quadratic in the time before the current
+	// origin, so it contributes no velocity at the hand-off and the ease-in,
+	// velocity is unaffected.
+	float flGravity = GetGravity();
+	if ( flGravity == 0.0f )
+	{
+		flGravity = 1.0f;
+	}
+	const Vector vGravity( 0, 0, -flGravity * GetCurrentGravity() );
+
+	float flT0 = changeTime - flDuration;
+
+	// Sample the curve for s in [0, 1] (s = 0 is the oldest sample, s = 1 the
+	// newest, sitting at the current origin) so the interpolator (hermite
+	// across 3+ samples) traces the accelerating motion:
+	//   ease-in:  vOrigin - vBack * (1 - s^2) - accelerates from rest and
+	//             reaches vOrigin with the initial velocity at s = 1
+	//   gravity:  -0.5 * vGravity * tau^2, tau = flDuration * (1 - s) - holds
+	//             the fake past above the spawn point and eases it down into
+	//             the origin
+	const int cSamples = 5;
+	for ( int i = 0; i < cSamples; i++ )
+	{
+		float flS = (float)i / (float)( cSamples - 1 );
+		float flTime = flT0 + flDuration * flS;
+		float flTau = flDuration * ( 1.0f - flS );
+
+		Vector vPos = vOrigin;
+
+		Vector vScaled = vBack;
+		vScaled *= ( 1.0f - flS * flS );
+		vPos -= vScaled;
+
+		vScaled = vGravity;
+		vScaled *= ( 0.5f * flTau * flTau );
+		vPos -= vScaled;
+
+		interpolator.AddToHead( flTime, &vPos, false );
+	}
+}
+
+#endif
 //-----------------------------------------------------------------------------
 // Purpose: Return a per-entity shadow cast direction
 //-----------------------------------------------------------------------------
@@ -2871,7 +2982,7 @@ int CBaseEntity::BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QA
 {
 	// Don't mess with the world!!!
 	bNoMoreChanges = 1;
-	
+
 
 	// These get moved to the parent position automatically
 	if ( IsFollowingEntity() || !IsInterpolationEnabled() )
@@ -5932,6 +6043,28 @@ void C_BaseEntity::ResetLatched()
 		return;
 
 	Interp_Reset( GetVarMapping() );
+
+#ifdef NEO
+	// The engine just wiped the interpolation history (this runs on no-interp
+	// frames, teleports, model changes and prediction errors). If this entity has
+	// a pending fake-history seed that hasn't expired, rewrite it.
+	if ( m_bFakeHistoryPending )
+	{
+		if ( gpGlobals->curtime > m_flFakeHistoryExpire )
+		{
+			m_bFakeHistoryPending = false;
+		}
+		else
+		{
+			const float flRenderFrom = gpGlobals->curtime - GetInterpolationAmount( LATCH_SIMULATION_VAR );
+			const float flOldest = GetOriginInterpolator().GetOldestEntry();
+			if ( flOldest < 0.001f || flOldest > flRenderFrom )
+			{
+				ApplyFakeHistory();
+			}
+		}
+	}
+#endif
 }
 
 //-----------------------------------------------------------------------------

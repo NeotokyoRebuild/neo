@@ -60,9 +60,12 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 
 		if ( type == DATA_UPDATE_CREATED )
 		{
+#ifdef NEO
+			SeedFakeOriginHistory( m_vInitialVelocity );
+#else
 			// Now stick our initial velocity into the interpolation history 
 			CInterpolatedVar< Vector > &interpolator = GetOriginInterpolator();
-			
+
 			interpolator.ClearHistory();
 			float changeTime = GetLastChangeTime( LATCH_SIMULATION_VAR );
 
@@ -73,6 +76,7 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 			// Add the current sample.
 			vCurOrigin = GetLocalOrigin();
 			interpolator.AddToHead( changeTime, &vCurOrigin, false );
+#endif // NEO
 		}
 	}
 

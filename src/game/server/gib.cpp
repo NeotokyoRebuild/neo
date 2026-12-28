@@ -236,6 +236,10 @@ void CGib::InitGib( CBaseEntity *pVictim, float fMinVelocity, float fMaxVelocity
 		
 		AdjustVelocityBasedOnHealth( pVictim->m_iHealth, vecNewVelocity );
 
+#ifdef NEO
+		m_vInitialVelocity = vecNewVelocity;
+#endif
+
 		// Attempt to be physical if we can
 		if ( VPhysicsInitNormal( SOLID_BBOX, 0, false ) )
 		{

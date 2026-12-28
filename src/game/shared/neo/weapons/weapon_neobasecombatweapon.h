@@ -137,8 +137,14 @@ public:
 	virtual void Activate() override;
 	virtual void Detach() override;
 
+#ifdef GAME_DLL
+	virtual void Drop( const Vector &vecVelocity ) override;
+	void AddInitialVelocity(const Vector& vecVelocity) { m_vInitialVelocity += vecVelocity; }
+#endif
+
 #ifdef CLIENT_DLL
 	virtual void ClientThink() override;
+	virtual void PostDataUpdate( DataUpdateType_t updateType ) override;
 #endif // CLIENT_DLL
 
 	virtual void Equip(CBaseCombatCharacter* pOwner) override;

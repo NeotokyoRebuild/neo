@@ -210,6 +210,7 @@ IMPLEMENT_CLIENTCLASS_DT(C_BaseAnimating, DT_BaseAnimating, CBaseAnimating)
 	RecvPropFloat( RECVINFO( m_flFadeScale ) ),
 #ifdef NEO
 	RecvPropBool( RECVINFO( m_bIsGib ) ),
+	RecvPropVector( RECVINFO( m_vInitialVelocity ) ),
 #endif // NEO
 
 END_RECV_TABLE()
@@ -779,6 +780,8 @@ C_BaseAnimating::C_BaseAnimating() :
 	m_flCycle = 0;
 	m_flOldCycle = 0;
 #ifdef NEO
+	m_bIsGib = false;
+	m_vInitialVelocity = vec3_origin;
 	m_flNeoCreateTime = gpGlobals->curtime;
 #endif // NEO
 }
@@ -4900,6 +4903,14 @@ void C_BaseAnimating::NotifyShouldTransmit( ShouldTransmitState_t state )
 void C_BaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 {
 	BaseClass::PostDataUpdate( updateType );
+
+#ifdef NEO
+	// Server gibs don't have a linked client-side class, seed history here so they start moving immediately
+	if (m_bIsGib && updateType == DATA_UPDATE_CREATED)
+	{
+		SeedFakeOriginHistory(m_vInitialVelocity);
+	}
+#endif // NEO
 
 	if ( m_bClientSideAnimation )
 	{

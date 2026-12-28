@@ -2580,7 +2580,12 @@ void CNEO_Player::Weapon_DropOnDeath(CNEOBaseCombatWeapon* pNeoWeapon, Vector da
 	if (pNeoWeapon->VPhysicsGetObject())
 	{
 		constexpr float DAMAGE_FORCE_SCALE = 0.1f;
-		pNeoWeapon->VPhysicsGetObject()->ApplyForceCenter(damageForce * DAMAGE_FORCE_SCALE);
+		Vector worldForcePosition = vec3_origin;
+		pNeoWeapon->VPhysicsGetObject()->LocalToWorld(&worldForcePosition, pNeoWeapon->VPhysicsGetObject()->GetMassCenterLocalSpace());
+		Vector forceVelocity = vec3_origin, forceAngularVelocity = vec3_origin;
+		pNeoWeapon->VPhysicsGetObject()->CalculateVelocityOffset(damageForce * DAMAGE_FORCE_SCALE, worldForcePosition, &forceVelocity, &forceAngularVelocity);
+		pNeoWeapon->VPhysicsGetObject()->AddVelocity(&forceVelocity, &forceAngularVelocity);
+		pNeoWeapon->AddInitialVelocity(forceVelocity);
 	}
 }
 
