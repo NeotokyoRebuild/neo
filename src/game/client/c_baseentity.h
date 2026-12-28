@@ -1413,7 +1413,6 @@ public:
 
 	CInterpolatedVar< QAngle >& GetRotationInterpolator();
 	CInterpolatedVar< Vector >& GetOriginInterpolator();
-
 #ifdef NEO
 
 	// Seeds the origin interpolation history with a fake past so that entities

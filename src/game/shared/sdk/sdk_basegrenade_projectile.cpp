@@ -61,8 +61,6 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 		if ( type == DATA_UPDATE_CREATED )
 		{
 #ifdef NEO
-			// Now stick our initial velocity into the interpolation history so
-			// the projectile starts moving immediately
 			SeedFakeOriginHistory( m_vInitialVelocity );
 #else
 			// Now stick our initial velocity into the interpolation history 

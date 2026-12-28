@@ -1570,12 +1570,6 @@ CInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
 // How far behind the spawn/drop point the fake interpolation history may place an entity.
 static float NEO_FAKE_HISTORY_MAX_DISTANCE = 64.0f;
 
-//-----------------------------------------------------------------------------
-// Purpose: Seeds the origin interpolation history with a fake past so entities
-//          that appear on the client with no history (projectiles, dropped
-//          weapons, gibs) interpolate smoothly instead of freezing at their
-//          spawn position until enough real samples accumulate.
-//-----------------------------------------------------------------------------
 void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float historyDuration )
 {
 	// Remember the seed so ResetLatched() can re-apply it if the engine wipes the
@@ -1597,15 +1591,6 @@ void C_BaseEntity::SeedFakeOriginHistory( const Vector &initialVelocity, float h
 	AddToInterpolationList();
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Writes the fake history into the origin interpolator as a short
-//          ease-in curve: the object accelerates from rest at the fake past and
-//          reaches the current origin with its real initial velocity at
-//          changeTime, so the rendered path hands off smoothly to the real
-//          motion instead of snapping. The back-offset (and the duration that
-//          produces it) are clamped so the entity never appears far from its
-//          spawn point.
-//-----------------------------------------------------------------------------
 void C_BaseEntity::ApplyFakeHistory()
 {
 	CInterpolatedVar< Vector > &interpolator = GetOriginInterpolator();

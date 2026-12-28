@@ -240,10 +240,6 @@ CNEOBaseCombatWeapon::CNEOBaseCombatWeapon( void )
 }
 
 #ifdef GAME_DLL
-//-----------------------------------------------------------------------------
-// Purpose: Replicate the drop velocity to clients so they can seed fake
-//          interpolation history for dropped weapons
-//-----------------------------------------------------------------------------
 void CNEOBaseCombatWeapon::Drop( const Vector &vecVelocity )
 {
 	m_vInitialVelocity = vecVelocity;
@@ -252,10 +248,6 @@ void CNEOBaseCombatWeapon::Drop( const Vector &vecVelocity )
 #endif // GAME_DLL
 
 #ifdef CLIENT_DLL
-//-----------------------------------------------------------------------------
-// Purpose: Detects the carry -> drop transition and seeds fake interpolation
-//          history so dropped weapons don't freeze on clients.
-//-----------------------------------------------------------------------------
 void CNEOBaseCombatWeapon::PostDataUpdate( DataUpdateType_t updateType )
 {
 	BaseClass::PostDataUpdate( updateType );
