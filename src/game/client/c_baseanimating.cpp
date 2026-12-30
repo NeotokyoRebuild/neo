@@ -1443,20 +1443,11 @@ float C_BaseAnimating::GetPoseParameter( int iPoseParameter )
 	if ( iPoseParameter < 0 )
 		return 0.0f;
 
-	// NEO: m_flPoseParameter stores 0..1 encoded pose parameter values - Studio_SetPoseParameter
-	// encodes and clamps the model's range on write (bone_setup.cpp). Decode back to the model's
-	// range on read, exactly like the server's CBaseAnimating::GetPoseParameter does
-	// (server/baseanimating.cpp, Studio_GetPoseParameter). The client used to hand out the raw
-	// encoded value, so every consumer treating the result as a range value got garbage. Most
-	// visibly the shared animstate's GetCurrentMaxGroundSpeed (multiplayer_animstate.cpp), which
-	// reads move_x/move_y as a direction, max-normalizes it, writes it back (re-encoding!) and
-	// queries: the encoded move_y of a straight-ahead pose (~0.5) was fed back through
-	// Studio_SetPoseParameter as a range value, walking the pose further from zero on every query
-	// (0.4988 -> 0.7494 -> 0.8747 ...) and landing the ground-speed query on diagonal blend blocks
-	// (~96-98 instead of the server's 103.81). That skewed playbackRate (1.38 vs 1.31) and let the
-	// client's walk cycle drift out of phase with the server's. Visual phase only - hitboxes are
-	// origin-anchored capsules and animation state never enters hit tests.
+#ifdef NEO
 	return Studio_GetPoseParameter( pStudioHdr, iPoseParameter, m_flPoseParameter[iPoseParameter] );
+#else
+	return m_flPoseParameter[iPoseParameter];
+#endif // NEO
 }
 
 // FIXME: redundant?
