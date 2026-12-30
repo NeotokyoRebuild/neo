@@ -1443,7 +1443,11 @@ float C_BaseAnimating::GetPoseParameter( int iPoseParameter )
 	if ( iPoseParameter < 0 )
 		return 0.0f;
 
+#ifdef NEO
+	return Studio_GetPoseParameter( pStudioHdr, iPoseParameter, m_flPoseParameter[iPoseParameter] );
+#else
 	return m_flPoseParameter[iPoseParameter];
+#endif // NEO
 }
 
 // FIXME: redundant?
